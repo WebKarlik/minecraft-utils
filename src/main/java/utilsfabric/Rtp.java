@@ -91,6 +91,12 @@ class Rtp {
 		return false;
 	}
 
+	/** Вышел: поиск отменяется, иначе после быстрого возвращения игрока внезапно перенесёт. */
+	static void forget(UUID id) {
+		SEARCHING.remove(id);
+		FOUND.remove(id);
+	}
+
 	private static void finish(MinecraftServer server, UUID id, Place place) {
 		SEARCHING.remove(id);
 		ServerPlayer p = server.getPlayerList().getPlayer(id);

@@ -51,9 +51,10 @@ class Teleports {
 	}
 
 	private static boolean finish(ServerPlayer p, Supplier<Place> to, String done) {
-		Place place = to.get(), before = Place.of(p);
+		// у погибшего to не вычисляем: /rtp потратил бы место и паузу впустую
+		Place place = p.isAlive() ? to.get() : null, before = Place.of(p);
 		ServerLevel level = place == null ? null : place.level(p.level().getServer());
-		if (level == null || !p.isAlive()) {
+		if (level == null) {
 			say(p, "Сейчас телепортировать нельзя", ChatFormatting.RED);
 			return false;
 		}

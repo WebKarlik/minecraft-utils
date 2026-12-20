@@ -1,5 +1,6 @@
 package utilsfabric;
 
+import com.mojang.brigadier.suggestion.SuggestionProvider;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
@@ -7,7 +8,6 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.ChatFormatting;
-import com.mojang.brigadier.suggestion.SuggestionProvider;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.suggestions.ServerOnlyCustomSuggestion;
 import net.minecraft.network.chat.Component;
@@ -38,7 +38,7 @@ public class UtilsFabric implements ModInitializer {
 		final Map<Integer, Long> pending = new HashMap<>();
 		final ArrayDeque<Boolean> window = new ArrayDeque<>(); // true = потерян
 		int nextId;
-		double rtt = -1;
+		volatile double rtt = -1; // пишет сетевой поток, читает поток сервера
 
 		synchronized void add(boolean lost) {
 			window.addLast(lost);
@@ -142,6 +142,7 @@ public class UtilsFabric implements ModInitializer {
 			Tpa.forget(h.player.getUUID());
 			Players.left(h.player);
 			Afk.forget(h.player.getUUID());
+			Rtp.forget(h.player.getUUID());
 		});
 		ServerLivingEntityEvents.AFTER_DEATH.register((e, source) -> { if (e instanceof ServerPlayer p) Teleports.died(p); });
 		ServerLivingEntityEvents.AFTER_DAMAGE.register((e, source, dealt, taken, blocked) -> {

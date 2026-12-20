@@ -7,6 +7,7 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.stats.Stats;
 
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -33,7 +34,11 @@ class Players {
 
 	static void left(ServerPlayer p) {
 		players.put(p.getUUID(), now(p));
-		Store.save(file, players);
+		try {
+			Store.save(file, players);
+		} catch (UncheckedIOException e) { // диск полон: выход игрока всё равно должен завершиться
+			System.err.println("[utils-fabric] Не сохранено время игроков: " + e);
+		}
 	}
 
 	static void register(CommandDispatcher<CommandSourceStack> d) {
