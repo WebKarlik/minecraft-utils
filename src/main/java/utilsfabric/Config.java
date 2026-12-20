@@ -1,0 +1,28 @@
+package utilsfabric;
+
+import com.google.gson.reflect.TypeToken;
+import net.fabricmc.loader.api.FabricLoader;
+
+import java.nio.file.Path;
+
+/** config/utils-fabric.json, читается при запуске сервера. */
+class Config {
+	boolean tabStats = true, tpa = true, homes = true, back = true, warps = true, playerInfo = true;
+	int maxHomes = 5;
+	int tpaExpireSeconds = 60;
+	/** Сколько стоять на месте перед телепортом, 0 = сразу. */
+	int teleportDelaySeconds = 3;
+	/** false = /setwarp, /delwarp и /setspawn только для операторов. */
+	boolean anyoneCanSetWarps = false;
+	/** Процент спящих, чтобы пропустить ночь, -1 = не менять правило игры. */
+	int sleepPercent = 50;
+
+	static final Config CONFIG = load();
+
+	private static Config load() {
+		Path file = FabricLoader.getInstance().getConfigDir().resolve("utils-fabric.json");
+		Config c = Store.load(file, TypeToken.get(Config.class), new Config());
+		Store.save(file, c); // допишет настройки, появившиеся в новой версии
+		return c;
+	}
+}

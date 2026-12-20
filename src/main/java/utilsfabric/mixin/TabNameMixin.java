@@ -14,7 +14,7 @@ public class TabNameMixin {
 	@Inject(method = "getTabListDisplayName", at = @At("RETURN"), cancellable = true)
 	private void utilsfabric$tabName(CallbackInfoReturnable<Component> cir) {
 		ServerPlayer self = (ServerPlayer) (Object) this;
-		if (self.connection == null) return;
+		if (self.connection == null || !UtilsFabric.tabStats()) return;
 		Component base = cir.getReturnValue() != null ? cir.getReturnValue() : self.getDisplayName();
 		cir.setReturnValue(Component.empty().append(base).append(UtilsFabric.label(self)));
 	}

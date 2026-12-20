@@ -1,0 +1,86 @@
+package utilsfabric;
+
+import com.google.gson.reflect.TypeToken;
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import net.minecraft.commands.CommandPermissionLevels;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+
+import java.nio.file.Path;
+import java.util.TreeMap;
+
+import static net.minecraft.commands.Commands.argument;
+import static net.minecraft.commands.Commands.literal;
+import static net.minecraft.commands.arguments.StringArgument.getString;
+import static net.minecraft.commands.arguments.StringArgument.greedyString;
+import static utilsfabric.UtilsFabric.fail;
+import static utilsfabric.UtilsFabric.ok;
+
+/** Общие точки: /spawn, /warp, /warps и их установка. Хранятся в world/utils-fabric-warps.json. */
+class Warps {
+	static class Data { Place spawn; TreeMap<String, Place> warps = new TreeMap<>(); }
+	static Data data = new Data();
+	static Path file;
+
+	static void load(MinecraftServer server) {
+		file = UtilsFabric.worldFile(server, "warps");
+		data = Store.load(file, TypeToken.get(Data.class), new Data());
+	}
+
+	static void register(CommandDispatcher<CommandSourceStack> d) {
+		d.register(literal("spawn").executes(c -> Teleports.start(c.getSource().getPlayerOrException(),
+				() -> data.spawn != null ? data.spawn : worldSpawn(c.getSource().getServer()), "Вы на спавне")));
+		d.register(literal("warp").then(argument("name", greedyString())
+				.suggests(UtilsFabric.suggest((s, p) -> data.warps.keySet())).executes(c -> {
+					String name = getString(c, "name").trim();
+					Place to = data.warps.get(name);
+					if (to == null) return fail(c.getSource(), "Нет варпа «" + name + "». Список: /warps");
+					return Teleports.start(c.getSource().getPlayerOrException(), () -> to, "Вы на варпе «" + name + "»");
+				})));
+		d.register(literal("warps").executes(c -> ok(c.getSource(), data.warps.isEmpty() ? "Варпов пока нет"
+				: "Варпы: " + String.join(", ", data.warps.keySet()))));
+
+		d.register(admin("setspawn").executes(c -> {
+			data.spawn = Place.of(c.getSource().getPlayerOrException());
+			Store.save(file, data);
+			return ok(c.getSource(), "Точка /spawn установлена");
+		}));
+		d.register(admin("setwarp").then(argument("name", greedyString()).executes(c -> {
+			String name = getString(c, "name").trim();
+			if (name.isEmpty() || name.length() > Homes.MAX_NAME) return fail(c.getSource(), "Название от 1 до " + Homes.MAX_NAME + " символов");
+			data.warps.put(name, Place.of(c.getSource().getPlayerOrException()));
+			Store.save(file, data);
+			return ok(c.getSource(), "Варп «" + name + "» сохранён");
+		})));
+		d.register(admin("delwarp").then(argument("name", greedyString())
+				.suggests(UtilsFabric.suggest((s, p) -> data.warps.keySet())).executes(c -> {
+					String name = getString(c, "name").trim();
+					if (data.warps.remove(name) == null) return fail(c.getSource(), "Нет варпа «" + name + "»");
+					Store.save(file, data);
+					return ok(c.getSource(), "Варп «" + name + "» удалён");
+				})));
+	}
+
+	private static LiteralArgumentBuilder<CommandSourceStack> admin(String name) {
+		var cmd = literal(name);
+		return Config.CONFIG.anyoneCanSetWarps ? cmd : cmd.requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS));
+	}
+
+	/** Спавн мира, поднятый до места, где игрок не окажется в блоке. */
+	private static Place worldSpawn(MinecraftServer server) {
+		var spawn = server.getRespawnData();
+		ServerLevel level = server.getLevel(spawn.dimension());
+		if (level == null) return null;
+		BlockPos pos = spawn.pos();
+		while (pos.getY() < level.getMaxY() && !(free(level, pos) && free(level, pos.above()))) pos = pos.above();
+		return new Place(spawn.dimension().identifier().toString(), pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, spawn.yaw(), spawn.pitch());
+	}
+
+	private static boolean free(ServerLevel level, BlockPos pos) {
+		return level.getBlockState(pos).getCollisionShape(level, pos).isEmpty();
+	}
+}

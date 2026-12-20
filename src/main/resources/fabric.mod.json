@@ -3,7 +3,7 @@
   "id": "utils-fabric",
   "version": "${version}",
   "name": "Minecraft Utils",
-  "description": "Server-side: ping and packet loss in the tab list, /tpa, /sethome, console tab completion",
+  "description": "Server-side: ping and TPS in the tab list, /tpa, /sethome, /warp, /back, console tab completion",
   "authors": ["WebKarlik"],
   "license": "GPL-3.0",
   "environment": "*",

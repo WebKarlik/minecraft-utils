@@ -15,15 +15,17 @@ import static net.minecraft.commands.Commands.literal;
 import static net.minecraft.commands.arguments.EntityArgument.getPlayer;
 import static net.minecraft.commands.arguments.EntityArgument.player;
 
-/** /tpa ник, /tpaccept [ник], /tpdeny [ник]. Без ника — последний запрос. */
+/** /tpa ник, /tpahere ник, /tpaccept [ник], /tpdeny [ник]. Без ника — последний запрос. */
 class Tpa {
-	static final long EXPIRE_NS = 60_000_000_000L;
-	/** кому -> (от кого -> когда), новые в конце */
-	static final Map<UUID, LinkedHashMap<UUID, Long>> REQUESTS = new HashMap<>();
+	/** here = позвать к себе, а не прийти самому */
+	record Request(long time, boolean here) {}
+	/** кому -> (от кого -> запрос), новые в конце */
+	static final Map<UUID, LinkedHashMap<UUID, Request>> REQUESTS = new HashMap<>();
 
 	static void register(CommandDispatcher<CommandSourceStack> d) {
-		d.register(literal("tpa").then(argument("player", player())
-				.executes(c -> request(c.getSource(), getPlayer(c, "player")))));
+		for (boolean here : new boolean[]{false, true})
+			d.register(literal(here ? "tpahere" : "tpa").then(argument("player", player())
+					.executes(c -> request(c.getSource(), getPlayer(c, "player"), here))));
 		for (boolean accept : new boolean[]{true, false})
 			d.register(literal(accept ? "tpaccept" : "tpdeny")
 					.executes(c -> answer(c.getSource(), null, accept))
@@ -31,18 +33,18 @@ class Tpa {
 							.executes(c -> answer(c.getSource(), getPlayer(c, "player"), accept))));
 	}
 
-	static int request(CommandSourceStack src, ServerPlayer to) throws CommandSyntaxException {
+	static int request(CommandSourceStack src, ServerPlayer to, boolean here) throws CommandSyntaxException {
 		ServerPlayer from = src.getPlayerOrException();
 		if (from == to) return UtilsFabric.fail(src, "Нельзя отправить запрос самому себе");
 		var requests = REQUESTS.computeIfAbsent(to.getUUID(), u -> new LinkedHashMap<>());
 		requests.values().removeIf(Tpa::expired);
 		if (requests.containsKey(from.getUUID())) return UtilsFabric.fail(src, "Запрос уже отправлен, ждите ответа");
-		requests.put(from.getUUID(), System.nanoTime());
+		requests.put(from.getUUID(), new Request(System.nanoTime(), here));
 		String name = from.getGameProfile().name();
-		to.sendSystemMessage(Component.literal(name + " хочет телепортироваться к вам ")
+		to.sendSystemMessage(Component.literal(name + (here ? " зовёт вас к себе " : " хочет телепортироваться к вам "))
 				.append(button("[Принять]", "/tpaccept " + name, ChatFormatting.GREEN)).append(" ")
 				.append(button("[Отклонить]", "/tpdeny " + name, ChatFormatting.RED)));
-		return UtilsFabric.ok(src, "Запрос отправлен игроку " + to.getGameProfile().name() + ", действует 60 секунд");
+		return UtilsFabric.ok(src, "Запрос отправлен игроку " + to.getGameProfile().name() + ", действует " + Config.CONFIG.tpaExpireSeconds + " с");
 	}
 
 	static int answer(CommandSourceStack src, ServerPlayer who, boolean accept) throws CommandSyntaxException {
@@ -50,7 +52,8 @@ class Tpa {
 		var requests = REQUESTS.getOrDefault(to.getUUID(), new LinkedHashMap<>());
 		requests.values().removeIf(Tpa::expired);
 		UUID id = who != null ? who.getUUID() : requests.isEmpty() ? null : requests.lastEntry().getKey();
-		if (id == null || requests.remove(id) == null) return UtilsFabric.fail(src, "Нет активных запросов");
+		Request request = id == null ? null : requests.remove(id);
+		if (request == null) return UtilsFabric.fail(src, "Нет активных запросов");
 		ServerPlayer from = src.getServer().getPlayerList().getPlayer(id);
 		if (from == null) return UtilsFabric.fail(src, "Игрок уже вышел");
 		String name = to.getGameProfile().name();
@@ -58,10 +61,14 @@ class Tpa {
 			from.sendSystemMessage(Component.literal(name + " отклонил(а) запрос").withStyle(ChatFormatting.RED));
 			return UtilsFabric.ok(src, "Запрос отклонён");
 		}
-		if (!to.isAlive() || !UtilsFabric.teleport(from, to.level(), to.getX(), to.getY(), to.getZ(), to.getYRot(), to.getXRot()))
-			return UtilsFabric.fail(src, "Сейчас телепортировать нельзя");
-		from.sendSystemMessage(Component.literal("Вы телепортированы к " + name).withStyle(ChatFormatting.GREEN));
-		return UtilsFabric.ok(src, "Запрос принят");
+		from.sendSystemMessage(Component.literal(name + " принял(а) запрос").withStyle(ChatFormatting.GREEN));
+		UtilsFabric.ok(src, "Запрос принят");
+		UUID goes = request.here ? to.getUUID() : from.getUUID(), stays = request.here ? from.getUUID() : to.getUUID();
+		var players = src.getServer().getPlayerList();
+		return Teleports.start(players.getPlayer(goes), () -> {
+			ServerPlayer target = players.getPlayer(stays); // где он в момент телепорта
+			return target == null || !target.isAlive() ? null : Place.of(target);
+		}, "Вы телепортированы к " + players.getPlayer(stays).getGameProfile().name());
 	}
 
 	static void forget(UUID id) {
@@ -69,7 +76,7 @@ class Tpa {
 		REQUESTS.values().forEach(r -> r.remove(id));
 	}
 
-	private static boolean expired(long since) { return System.nanoTime() - since > EXPIRE_NS; }
+	private static boolean expired(Request r) { return System.nanoTime() - r.time > Config.CONFIG.tpaExpireSeconds * 1_000_000_000L; }
 
 	private static Component button(String text, String command, ChatFormatting color) {
 		return Component.literal(text).withStyle(s -> s.withColor(color).withClickEvent(new ClickEvent.RunCommand(command)));

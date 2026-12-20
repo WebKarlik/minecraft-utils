@@ -16,12 +16,12 @@ class Xaero {
 	static final Identifier CHANNEL = Identifier.fromNamespaceAndPath("xaerominimap", "main");
 	static final int COLOR = 10; // зелёный
 
-	static void share(ServerPlayer p, String name, Homes.Home h) {
+	static void share(ServerPlayer p, String name, Place h) {
 		if (ServerPlayNetworking.canSend(p, CHANNEL)) p.sendSystemMessage(Component.literal(format(name, h)));
 	}
 
 	/** xaero-waypoint:имя:метка:x:y:z:цвет:поворот:угол:измерение */
-	static String format(String name, Homes.Home h) {
+	static String format(String name, Place h) {
 		String initial = name.substring(0, name.offsetByCodePoints(0, 1)).toUpperCase(Locale.ROOT);
 		return String.join(":", "xaero-waypoint", escape(name), escape(initial),
 				"" + Mth.floor(h.x()), "" + Mth.floor(h.y()), "" + Mth.floor(h.z()),
