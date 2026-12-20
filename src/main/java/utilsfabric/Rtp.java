@@ -25,13 +25,17 @@ import static utilsfabric.Config.CONFIG;
 
 /** /rtp — случайное место в обычном мире. */
 class Rtp {
-	private static final int TRIES = 10, TIMEOUT_TICKS = 60 * 20;
+	private static final int TRIES = 10, TIMEOUT_TICKS = 60 * 20, STOCK = 3, REST_TICKS = 10 * 20;
 	/** Проверяемая точка и загрузка её чанка. */
-	private static class Search { BlockPos at; CompletableFuture<?> chunk; int tries, ticks; }
+	private static class Search { BlockPos at; CompletableFuture<?> chunk; int tries, ticks; Place found; }
 	private static final Map<UUID, Search> SEARCHING = new HashMap<>();
 	/** Найдено, но телепорт сорвался: повторный /rtp не создаёт новые чанки. */
 	private static final Map<UUID, Place> FOUND = new HashMap<>();
 	private static final Map<UUID, Long> USED = new HashMap<>();
+	/** Запас: проверенные точки, найденные заранее, чтобы /rtp не ждал создания мира. */
+	private static final Deque<BlockPos> READY = new ArrayDeque<>();
+	private static Search spare;
+	private static int rest = REST_TICKS;
 
 	static void register(CommandDispatcher<CommandSourceStack> d) {
 		d.register(literal("rtp").executes(c -> {
@@ -42,7 +46,7 @@ class Rtp {
 			if (wait > 0) return UtilsFabric.fail(c.getSource(), "Снова можно через " + wait + " с");
 			if (FOUND.containsKey(id)) return go(p);
 			if (SEARCHING.putIfAbsent(id, new Search()) != null) return UtilsFabric.fail(c.getSource(), "Место уже ищется");
-			p.sendSystemMessage(Component.literal("Ищу место…").withStyle(ChatFormatting.YELLOW));
+			if (READY.isEmpty()) p.sendSystemMessage(Component.literal("Ищу место…").withStyle(ChatFormatting.YELLOW));
 			return 1;
 		}));
 	}
@@ -59,18 +63,32 @@ class Rtp {
 
 	/** Каждый тик. Не в обработчике загрузки чанка: телепорт оттуда останавливает генерацию мира. */
 	static void tick(MinecraftServer server) {
+		if (!CONFIG.rtp) return;
 		ServerLevel level = server.overworld();
-		for (var e : List.copyOf(SEARCHING.entrySet())) {
-			Search s = e.getValue();
-			boolean late = ++s.ticks > TIMEOUT_TICKS;
-			if (s.chunk != null && !s.chunk.isDone() && !late) continue;
-			ChunkAccess chunk = s.at == null ? null : level.getChunkSource().getChunkNow(s.at.getX() >> 4, s.at.getZ() >> 4);
-			Place place = chunk == null ? null : safe(chunk, s.at);
-			s.at = place != null || late || s.tries++ >= TRIES ? null : point(level);
-			if (s.at == null) finish(server, e.getKey(), place);
-			// PORTAL держит чанк загруженным 15 секунд; обычный запрос живёт один тик, и генерация обрывается
-			else s.chunk = level.getChunkSource().addTicketAndLoadWithRadius(TicketType.PORTAL, ChunkPos.containing(s.at), 0);
+		for (var e : List.copyOf(SEARCHING.entrySet()))
+			if (step(level, e.getValue())) finish(server, e.getKey(), e.getValue().found);
+		if (!SEARCHING.isEmpty()) rest = REST_TICKS; // сначала игроки, запас пополняем после них
+		else if (READY.size() < STOCK && --rest <= 0) {
+			if (spare == null) spare = new Search();
+			if (!step(level, spare)) return;
+			if (spare.found != null) READY.add(spare.at);
+			rest = spare.found != null ? REST_TICKS : Integer.MAX_VALUE; // не нашлось: ждём следующего /rtp, чтобы не создавать чанки зря
+			spare = null;
 		}
+	}
+
+	/** Шаг поиска, true — закончен. Место из запаса проверяется заново: там могли что-то построить. */
+	private static boolean step(ServerLevel level, Search s) {
+		boolean late = ++s.ticks > TIMEOUT_TICKS;
+		if (s.chunk != null && !s.chunk.isDone() && !late) return false;
+		ChunkAccess chunk = s.at == null ? null : level.getChunkSource().getChunkNow(s.at.getX() >> 4, s.at.getZ() >> 4);
+		s.found = chunk == null ? null : safe(chunk, s.at);
+		if (s.found != null || late || s.tries++ >= TRIES) return true;
+		s.at = s == spare || READY.isEmpty() ? point(level) : READY.poll();
+		if (s.at == null) return true;
+		// PORTAL держит чанк загруженным 15 секунд; обычный запрос живёт один тик, и генерация обрывается
+		s.chunk = level.getChunkSource().addTicketAndLoadWithRadius(TicketType.PORTAL, ChunkPos.containing(s.at), 0);
+		return false;
 	}
 
 	private static void finish(MinecraftServer server, UUID id, Place place) {
