@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "utils-fabric",
+  "version": "${version}",
+  "name": "Minecraft Utils",
+  "description": "Server-side: ping and packet loss in the tab list, /tpa, /sethome, console tab completion",
+  "authors": ["WebKarlik"],
+  "license": "GPL-3.0",
+  "environment": "*",
+  "entrypoints": { "main": ["utilsfabric.UtilsFabric"] },
+  "mixins": ["utilsfabric.mixins.json"],
+  "depends": { "fabricloader": ">=0.20.0", "minecraft": "~26.4", "fabric-api": "*" }
+}
