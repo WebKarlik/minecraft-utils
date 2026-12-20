@@ -124,10 +124,12 @@ public class UtilsFabric implements ModInitializer {
 			if (CONFIG.playerInfo) Players.register(d);
 			if (CONFIG.afkMinutes > 0) Afk.register(d);
 			Menus.register(d);
+			Sort.register(d);
 			if (CONFIG.rtp) Rtp.register(d);
 			if (CONFIG.help) Help.register(d);
 			Restart.register(d);
 		});
+		Sort.registerClick();
 		ServerLifecycleEvents.SERVER_STARTING.register(server -> {
 			Homes.load(server);
 			Warps.load(server);
