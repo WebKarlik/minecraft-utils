@@ -122,6 +122,10 @@ public class UtilsFabric implements ModInitializer {
 			if (CONFIG.back) Teleports.register(d);
 			if (CONFIG.warps) Warps.register(d);
 			if (CONFIG.playerInfo) Players.register(d);
+			if (CONFIG.afkMinutes > 0) Afk.register(d);
+			Menus.register(d);
+			if (CONFIG.rtp) Rtp.register(d);
+			if (CONFIG.help) Help.register(d);
 			Restart.register(d);
 		});
 		ServerLifecycleEvents.SERVER_STARTING.register(server -> {
@@ -137,6 +141,7 @@ public class UtilsFabric implements ModInitializer {
 			STATS.remove(h.player.getUUID());
 			Tpa.forget(h.player.getUUID());
 			Players.left(h.player);
+			Afk.forget(h.player.getUUID());
 		});
 		ServerLivingEntityEvents.AFTER_DEATH.register((e, source) -> { if (e instanceof ServerPlayer p) Teleports.died(p); });
 		ServerLivingEntityEvents.AFTER_DAMAGE.register((e, source, dealt, taken, blocked) -> {
@@ -144,8 +149,10 @@ public class UtilsFabric implements ModInitializer {
 		});
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			Teleports.tick(server);
+			Rtp.tick(server);
 			if (++tick % 20 != 0) return;
 			Restart.tick(server);
+			Afk.tick(server);
 			if (!CONFIG.tabStats) return;
 			List<ServerPlayer> players = server.getPlayerList().getPlayers();
 			if (players.isEmpty()) return;
