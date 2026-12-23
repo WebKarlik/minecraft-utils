@@ -7,7 +7,7 @@ import java.nio.file.Path;
 
 /** config/utils-fabric.json, читается при запуске сервера. */
 class Config {
-	boolean tabStats = true, tpa = true, homes = true, back = true, warps = true, playerInfo = true, trash = true, craft = true, rtp = true, help = true;
+	boolean tabStats = true, tpa = true, homes = true, back = true, warps = true, playerInfo = true, trash = true, craft = true, rtp = true, help = true, menu = true;
 	int maxHomes = 5;
 	int tpaExpireSeconds = 60;
 	/** Сколько стоять на месте перед телепортом, 0 = сразу. */
@@ -20,6 +20,9 @@ class Config {
 	int afkMinutes = 5;
 	/** /rtp: расстояние от спавна в блоках и пауза между телепортами. */
 	int rtpMinDistance = 500, rtpMaxDistance = 5000, rtpCooldownSeconds = 300;
+
+	/** Криперы не ломают блоки, эндермены их не берут, грядки не вытаптываются. */
+	boolean protectFromCreepers = false, protectFromEndermen = false, protectFarmland = false;
 
 	static final Config CONFIG = load();
 

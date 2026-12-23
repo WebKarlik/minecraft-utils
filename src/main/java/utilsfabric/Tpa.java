@@ -24,13 +24,21 @@ class Tpa {
 
 	static void register(CommandDispatcher<CommandSourceStack> d) {
 		for (boolean here : new boolean[]{false, true})
-			d.register(literal(here ? "tpahere" : "tpa").then(argument("player", player())
+			d.register(literal(here ? "tpahere" : "tpa").executes(c -> menu(c.getSource())).then(argument("player", player())
 					.executes(c -> request(c.getSource(), getPlayer(c, "player"), here))));
 		for (boolean accept : new boolean[]{true, false})
 			d.register(literal(accept ? "tpaccept" : "tpdeny")
 					.executes(c -> answer(c.getSource(), null, accept))
 					.then(argument("player", player())
 							.executes(c -> answer(c.getSource(), getPlayer(c, "player"), accept))));
+	}
+
+	/** Без ника — выбор игрока в меню. */
+	private static int menu(CommandSourceStack src) throws CommandSyntaxException {
+		if (!Config.CONFIG.menu) return UtilsFabric.fail(src, "Укажите ник игрока");
+		var players = TeleportMenu.players(src.getPlayerOrException());
+		if (players.isEmpty()) return UtilsFabric.fail(src, "Других игроков на сервере нет");
+		return TeleportMenu.open(src.getPlayerOrException(), "К кому телепортироваться", players);
 	}
 
 	static int request(CommandSourceStack src, ServerPlayer to, boolean here) throws CommandSyntaxException {

@@ -2,6 +2,9 @@ plugins {
 	id 'net.fabricmc.fabric-loom' version "${loom_version}"
 }
 
+// ядро и версия игры в имени: minecraft-utils-fabric-26.4-1.5.2.jar
+base { archivesName = "minecraft-utils-fabric-${project.minecraft_version}" }
+
 dependencies {
 	minecraft "com.mojang:minecraft:${project.minecraft_version}"
 	implementation "net.fabricmc:fabric-loader:${project.loader_version}"

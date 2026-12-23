@@ -12,6 +12,7 @@ import static net.minecraft.commands.Commands.literal;
 /** /help для игроков: команды с описанием. В консоли и для /help команда остаётся справка Minecraft. */
 class Help {
 	private static final String[][] COMMANDS = {
+			{"menu", "меню телепортов: игроки, точки дома, варпы"},
 			{"home [название]", "на точку дома"},
 			{"sethome [название]", "сохранить точку дома"},
 			{"homes", "ваши точки дома"},

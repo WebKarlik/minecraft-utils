@@ -58,6 +58,8 @@ class Homes {
 		});
 		d.register(literal("homes").executes(c -> {
 			var mine = of(c.getSource().getPlayerOrException());
+			if (CONFIG.menu && !mine.isEmpty())
+				return TeleportMenu.open(c.getSource().getPlayer(), "Точки дома (" + mine.size() + "/" + CONFIG.maxHomes + ")", TeleportMenu.homes(c.getSource().getPlayer()));
 			return UtilsFabric.ok(c.getSource(), mine.isEmpty() ? "Точек нет, поставьте: /sethome"
 					: "Ваши точки (" + mine.size() + "/" + CONFIG.maxHomes + "): " + String.join(", ", mine.keySet()));
 		}));

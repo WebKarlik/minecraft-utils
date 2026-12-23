@@ -125,6 +125,7 @@ public class UtilsFabric implements ModInitializer {
 			if (CONFIG.afkMinutes > 0) Afk.register(d);
 			Menus.register(d);
 			if (CONFIG.rtp) Rtp.register(d);
+			if (CONFIG.menu) TeleportMenu.register(d);
 			if (CONFIG.help) Help.register(d);
 			Restart.register(d);
 		});

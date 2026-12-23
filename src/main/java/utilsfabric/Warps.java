@@ -41,8 +41,11 @@ class Warps {
 					if (to == null) return fail(c.getSource(), "Нет варпа «" + name + "». Список: /warps");
 					return Teleports.start(c.getSource().getPlayerOrException(), () -> to, "Вы на варпе «" + name + "»");
 				})));
-		d.register(literal("warps").executes(c -> ok(c.getSource(), data.warps.isEmpty() ? "Варпов пока нет"
-				: "Варпы: " + String.join(", ", data.warps.keySet()))));
+		d.register(literal("warps").executes(c -> {
+			if (Config.CONFIG.menu && !data.warps.isEmpty() && c.getSource().getPlayer() != null)
+				return TeleportMenu.open(c.getSource().getPlayer(), "Варпы", TeleportMenu.warps());
+			return ok(c.getSource(), data.warps.isEmpty() ? "Варпов пока нет" : "Варпы: " + String.join(", ", data.warps.keySet()));
+		}));
 
 		d.register(admin("setspawn").executes(c -> {
 			data.spawn = Place.of(c.getSource().getPlayerOrException());
