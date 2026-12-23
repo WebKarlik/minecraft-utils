@@ -14,7 +14,6 @@ import java.util.*;
 import static net.minecraft.commands.arguments.StringArgument.getString;
 import static net.minecraft.commands.arguments.StringArgument.greedyString;
 import static net.minecraft.commands.Commands.argument;
-import static net.minecraft.commands.Commands.literal;
 import static utilsfabric.Config.CONFIG;
 
 /** /sethome, /home, /delhome [название] и /homes. /sethome без названия ставит новую точку. Хранятся в world/utils-fabric-homes.json. */
@@ -40,7 +39,7 @@ class Homes {
 			if (name.length() > MAX_NAME) return UtilsFabric.fail(src, "Название длиннее " + MAX_NAME + " символов");
 			if (!mine.containsKey(name) && mine.size() >= CONFIG.maxHomes)
 				return UtilsFabric.fail(src, "Можно не больше " + CONFIG.maxHomes + " точек, удалите лишнюю: /delhome");
-			Place h = Place.of(p);
+			Place old = mine.get(name), h = Place.of(p).withIcon(old == null ? null : old.icon());
 			mine.put(name, h);
 			Store.save(file, homes);
 			Xaero.share(p, name, h);
@@ -56,10 +55,9 @@ class Homes {
 			Store.save(file, homes);
 			return UtilsFabric.ok(src, "Точка «" + name + "» удалена");
 		});
-		d.register(literal("homes").executes(c -> {
+		d.register(UtilsFabric.command("homes", () -> CONFIG.homes).executes(c -> {
 			var mine = of(c.getSource().getPlayerOrException());
-			if (CONFIG.menu && !mine.isEmpty())
-				return TeleportMenu.open(c.getSource().getPlayer(), "Точки дома (" + mine.size() + "/" + CONFIG.maxHomes + ")", TeleportMenu.homes(c.getSource().getPlayer()));
+			if (CONFIG.menu) return TeleportMenu.openHomes(c.getSource().getPlayer());
 			return UtilsFabric.ok(c.getSource(), mine.isEmpty() ? "Точек нет, поставьте: /sethome"
 					: "Ваши точки (" + mine.size() + "/" + CONFIG.maxHomes + "): " + String.join(", ", mine.keySet()));
 		}));
@@ -68,7 +66,7 @@ class Homes {
 	private static void add(CommandDispatcher<CommandSourceStack> d, String command, boolean existing, Action action) {
 		var name = argument("name", greedyString()).executes(c -> run(c, getString(c, "name").trim(), existing, action));
 		if (existing) name.suggests(UtilsFabric.suggest((s, p) -> p == null ? List.of() : homes.getOrDefault(p.getUUID(), new TreeMap<>()).keySet()));
-		d.register(literal(command).executes(c -> run(c, "", existing, action)).then(name));
+		d.register(UtilsFabric.command(command, () -> CONFIG.homes).executes(c -> run(c, "", existing, action)).then(name));
 	}
 
 	private static int run(CommandContext<CommandSourceStack> c, String name, boolean existing, Action action) throws CommandSyntaxException {

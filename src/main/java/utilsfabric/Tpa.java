@@ -11,9 +11,9 @@ import net.minecraft.server.level.ServerPlayer;
 import java.util.*;
 
 import static net.minecraft.commands.Commands.argument;
-import static net.minecraft.commands.Commands.literal;
 import static net.minecraft.commands.arguments.EntityArgument.getPlayer;
 import static net.minecraft.commands.arguments.EntityArgument.player;
+import static utilsfabric.Config.CONFIG;
 
 /** /tpa ник, /tpahere ник, /tpaccept [ник], /tpdeny [ник]. Без ника — последний запрос. */
 class Tpa {
@@ -21,13 +21,15 @@ class Tpa {
 	record Request(long time, boolean here) {}
 	/** кому -> (от кого -> запрос), новые в конце */
 	static final Map<UUID, LinkedHashMap<UUID, Request>> REQUESTS = new HashMap<>();
+	/** [кому, от кого] -> когда отклонил: минуту после отказа окно не открываем, чтобы им не донимали */
+	private static final Map<List<UUID>, Long> DENIED = new HashMap<>();
 
 	static void register(CommandDispatcher<CommandSourceStack> d) {
 		for (boolean here : new boolean[]{false, true})
-			d.register(literal(here ? "tpahere" : "tpa").executes(c -> menu(c.getSource())).then(argument("player", player())
+			d.register(UtilsFabric.command(here ? "tpahere" : "tpa", () -> CONFIG.tpa).executes(c -> menu(c.getSource())).then(argument("player", player())
 					.executes(c -> request(c.getSource(), getPlayer(c, "player"), here))));
 		for (boolean accept : new boolean[]{true, false})
-			d.register(literal(accept ? "tpaccept" : "tpdeny")
+			d.register(UtilsFabric.command(accept ? "tpaccept" : "tpdeny", () -> CONFIG.tpa)
 					.executes(c -> answer(c.getSource(), null, accept))
 					.then(argument("player", player())
 							.executes(c -> answer(c.getSource(), getPlayer(c, "player"), accept))));
@@ -35,10 +37,10 @@ class Tpa {
 
 	/** Без ника — выбор игрока в меню. */
 	private static int menu(CommandSourceStack src) throws CommandSyntaxException {
-		if (!Config.CONFIG.menu) return UtilsFabric.fail(src, "Укажите ник игрока");
+		if (!CONFIG.menu) return UtilsFabric.fail(src, "Укажите ник игрока");
 		var players = TeleportMenu.players(src.getPlayerOrException());
 		if (players.isEmpty()) return UtilsFabric.fail(src, "Других игроков на сервере нет");
-		return TeleportMenu.open(src.getPlayerOrException(), "К кому телепортироваться", players);
+		return Window.open(src.getPlayerOrException(), "К кому телепортироваться", players);
 	}
 
 	static int request(CommandSourceStack src, ServerPlayer to, boolean here) throws CommandSyntaxException {
@@ -52,7 +54,10 @@ class Tpa {
 		to.sendSystemMessage(Component.literal(name + (here ? " зовёт вас к себе " : " хочет телепортироваться к вам "))
 				.append(button("[Принять]", "/tpaccept " + name, ChatFormatting.GREEN)).append(" ")
 				.append(button("[Отклонить]", "/tpdeny " + name, ChatFormatting.RED)));
-		return UtilsFabric.ok(src, "Запрос отправлен игроку " + to.getGameProfile().name() + ", действует " + Config.CONFIG.tpaExpireSeconds + " с");
+		Long denied = DENIED.get(List.of(to.getUUID(), from.getUUID()));
+		if (CONFIG.tpaWindow && free(to) && (denied == null || System.nanoTime() - denied > 60_000_000_000L))
+			TeleportMenu.request(to, from, here);
+		return UtilsFabric.ok(src, "Запрос отправлен игроку " + to.getGameProfile().name() + ", действует " + CONFIG.tpaExpireSeconds + " с");
 	}
 
 	static int answer(CommandSourceStack src, ServerPlayer who, boolean accept) throws CommandSyntaxException {
@@ -66,6 +71,7 @@ class Tpa {
 		if (from == null) return UtilsFabric.fail(src, "Игрок уже вышел");
 		String name = to.getGameProfile().name();
 		if (!accept) {
+			DENIED.put(List.of(to.getUUID(), id), System.nanoTime());
 			from.sendSystemMessage(Component.literal(name + " отклонил(а) запрос").withStyle(ChatFormatting.RED));
 			return UtilsFabric.ok(src, "Запрос отклонён");
 		}
@@ -81,10 +87,17 @@ class Tpa {
 
 	static void forget(UUID id) {
 		REQUESTS.remove(id);
+		DENIED.keySet().removeIf(k -> k.contains(id));
 		REQUESTS.values().forEach(r -> r.remove(id));
 	}
 
-	private static boolean expired(Request r) { return System.nanoTime() - r.time > Config.CONFIG.tpaExpireSeconds * 1_000_000_000L; }
+	/** Окно не помешает: игрок не в другом окне, не дерётся, не летит на элитрах и не спит. */
+	private static boolean free(ServerPlayer p) {
+		return p.isAlive() && !p.isSleeping() && !p.isFallFlying() && p.containerMenu == p.inventoryMenu && p.inventoryMenu.getCarried().isEmpty()
+				&& p.getLastDamageSource() == null && p.getLastHurtByMob() == null && (p.getLastHurtMob() == null || p.tickCount - p.getLastHurtMobTimestamp() > 100);
+	}
+
+	private static boolean expired(Request r) { return System.nanoTime() - r.time > CONFIG.tpaExpireSeconds * 1_000_000_000L; }
 
 	private static Component button(String text, String command, ChatFormatting color) {
 		return Component.literal(text).withStyle(s -> s.withColor(color).withClickEvent(new ClickEvent.RunCommand(command)));

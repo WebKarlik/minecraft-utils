@@ -20,7 +20,6 @@ import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ThreadLocalRandom;
 
-import static net.minecraft.commands.Commands.literal;
 import static utilsfabric.Config.CONFIG;
 
 /** /rtp — случайное место в обычном мире. */
@@ -38,7 +37,7 @@ class Rtp {
 	private static int rest = REST_TICKS;
 
 	static void register(CommandDispatcher<CommandSourceStack> d) {
-		d.register(literal("rtp").executes(c -> {
+		d.register(UtilsFabric.command("rtp", () -> CONFIG.rtp).executes(c -> {
 			ServerPlayer p = c.getSource().getPlayerOrException();
 			UUID id = p.getUUID();
 			Long used = USED.get(id);
@@ -89,6 +88,14 @@ class Rtp {
 		// PORTAL держит чанк загруженным 15 секунд; обычный запрос живёт один тик, и генерация обрывается
 		s.chunk = level.getChunkSource().addTicketAndLoadWithRadius(TicketType.PORTAL, ChunkPos.containing(s.at), 0);
 		return false;
+	}
+
+	/** Настройки изменились: запас мог оказаться не на том расстоянии. */
+	static void reset() {
+		READY.clear();
+		spare = null;
+		rest = REST_TICKS;
+		if (!CONFIG.rtp) SEARCHING.clear();
 	}
 
 	/** Вышел: поиск отменяется, иначе после быстрого возвращения игрока внезапно перенесёт. */

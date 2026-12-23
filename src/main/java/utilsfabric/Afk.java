@@ -10,7 +10,6 @@ import net.minecraft.util.Util;
 
 import java.util.*;
 
-import static net.minecraft.commands.Commands.literal;
 import static utilsfabric.Config.CONFIG;
 
 /** Отошедшие игроки: пометка в Tab, сообщение в чате, не учитываются при пропуске ночи. /afk — отойти сразу. */
@@ -20,7 +19,7 @@ public class Afk {
 	private static final Map<UUID, Long> MANUAL = new HashMap<>();
 
 	static void register(CommandDispatcher<CommandSourceStack> d) {
-		d.register(literal("afk").executes(c -> {
+		d.register(UtilsFabric.command("afk", () -> CONFIG.afkMinutes > 0).executes(c -> {
 			ServerPlayer p = c.getSource().getPlayerOrException();
 			MANUAL.put(p.getUUID(), Util.getMillis());
 			update(p);
@@ -43,6 +42,12 @@ public class Afk {
 		p.level().updateSleepingPlayerList();
 		p.level().getServer().getPlayerList().broadcastSystemMessage(Component.literal(p.getGameProfile().name()
 				+ (afk ? " отошёл(ла)" : " снова здесь")).withStyle(ChatFormatting.GRAY), false);
+	}
+
+	/** Выключили в настройках. */
+	static void clear() {
+		AFK.clear();
+		MANUAL.clear();
 	}
 
 	static void forget(UUID id) {

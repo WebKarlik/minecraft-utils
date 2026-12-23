@@ -5,9 +5,9 @@ import net.fabricmc.loader.api.FabricLoader;
 
 import java.nio.file.Path;
 
-/** config/utils-fabric.json, читается при запуске сервера. */
+/** config/utils-fabric.json, читается при запуске сервера, меняется через /utils. */
 class Config {
-	boolean tabStats = true, tpa = true, homes = true, back = true, warps = true, playerInfo = true, trash = true, craft = true, rtp = true, help = true, menu = true;
+	boolean tabStats = true, tpa = true, homes = true, back = true, warps = true, playerInfo = true, trash = true, craft = true, rtp = true, help = true, menu = true, tpaWindow = true;
 	int maxHomes = 5;
 	int tpaExpireSeconds = 60;
 	/** Сколько стоять на месте перед телепортом, 0 = сразу. */
@@ -26,10 +26,13 @@ class Config {
 
 	static final Config CONFIG = load();
 
+	private static Path file() { return FabricLoader.getInstance().getConfigDir().resolve("utils-fabric.json"); }
+
+	static void save() { Store.save(file(), CONFIG); }
+
 	private static Config load() {
-		Path file = FabricLoader.getInstance().getConfigDir().resolve("utils-fabric.json");
-		Config c = Store.load(file, TypeToken.get(Config.class), new Config());
-		Store.save(file, c); // допишет настройки, появившиеся в новой версии
+		Config c = Store.load(file(), TypeToken.get(Config.class), new Config());
+		Store.save(file(), c); // допишет настройки, появившиеся в новой версии
 		return c;
 	}
 }

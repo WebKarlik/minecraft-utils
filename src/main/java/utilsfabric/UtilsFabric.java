@@ -1,5 +1,7 @@
 package utilsfabric;
 
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
@@ -7,8 +9,10 @@ import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.fabricmc.fabric.api.permission.v1.PermissionPredicates;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.Commands;
 import net.minecraft.commands.suggestions.ServerOnlyCustomSuggestion;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.common.ClientboundPingPacket;
@@ -23,6 +27,8 @@ import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.BiFunction;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 import static utilsfabric.Config.CONFIG;
 
@@ -114,19 +120,57 @@ public class UtilsFabric implements ModInitializer {
 				.withStyle(tps >= 19 ? ChatFormatting.GREEN : tps >= 15 ? ChatFormatting.YELLOW : ChatFormatting.RED);
 	}
 
+	/** Функции, выключенные при запуске: команды в 26.4 нельзя добавить на ходу, нужен перезапуск. */
+	static final Set<String> SKIPPED = new HashSet<>();
+
+	/** Команда функции, которую можно выключить на ходу. */
+	static LiteralArgumentBuilder<CommandSourceStack> command(String name, BooleanSupplier enabled) {
+		return Commands.literal(name).requires(PermissionPredicates.custom(s -> enabled.getAsBoolean(), false));
+	}
+
+	/** Выключенные функции не регистрируем вовсе, чтобы не мешать таким же командам других модов. */
+	private static void registerCommands(CommandDispatcher<CommandSourceStack> d) {
+		SKIPPED.clear();
+		feature(d, "tpa", CONFIG.tpa, Tpa::register);
+		feature(d, "homes", CONFIG.homes, Homes::register);
+		feature(d, "back", CONFIG.back, Teleports::register);
+		feature(d, "warps", CONFIG.warps, Warps::register);
+		feature(d, "playerInfo", CONFIG.playerInfo, Players::register);
+		feature(d, "afkMinutes", CONFIG.afkMinutes > 0, Afk::register);
+		feature(d, "trash", CONFIG.trash, Menus::trash);
+		feature(d, "craft", CONFIG.craft, Menus::craft);
+		feature(d, "rtp", CONFIG.rtp, Rtp::register);
+		feature(d, "menu", CONFIG.menu, TeleportMenu::register);
+		feature(d, "help", CONFIG.help, Help::register);
+	}
+
+	private static void feature(CommandDispatcher<CommandSourceStack> d, String name, boolean on, Consumer<CommandDispatcher<CommandSourceStack>> register) {
+		if (on) register.accept(d);
+		else SKIPPED.add(name);
+	}
+
+	/** Применяет настройку, изменённую в /utils, без перезапуска. */
+	static void applyConfig(MinecraftServer server, String field, boolean flag) {
+		List<ServerPlayer> players = server.getPlayerList().getPlayers();
+		if (flag || field.equals("afkMinutes")) players.forEach(server.getCommands()::sendCommands); // подсказки по Tab
+		if (field.startsWith("rtp")) Rtp.reset();
+		if (CONFIG.afkMinutes <= 0) Afk.clear();
+		if (field.equals("sleepPercent")) applySleep(server);
+		if (field.equals("tabStats") && !CONFIG.tabStats) { // вернуть обычный Tab
+			server.getPlayerList().broadcastAll(new ClientboundTabListPacket(Component.empty(), Component.empty()));
+			server.getPlayerList().broadcastAll(new ClientboundPlayerInfoUpdatePacket(EnumSet.of(ClientboundPlayerInfoUpdatePacket.Action.UPDATE_DISPLAY_NAME), players));
+		}
+	}
+
+	private static void applySleep(MinecraftServer server) {
+		if (CONFIG.sleepPercent >= 0) server.getGameRules().set(GameRules.PLAYERS_SLEEPING_PERCENTAGE, CONFIG.sleepPercent, server);
+	}
+
 	@Override
 	public void onInitialize() {
 		CommandRegistrationCallback.EVENT.register((d, access, env) -> {
-			if (CONFIG.tpa) Tpa.register(d);
-			if (CONFIG.homes) Homes.register(d);
-			if (CONFIG.back) Teleports.register(d);
-			if (CONFIG.warps) Warps.register(d);
-			if (CONFIG.playerInfo) Players.register(d);
-			if (CONFIG.afkMinutes > 0) Afk.register(d);
-			Menus.register(d);
-			if (CONFIG.rtp) Rtp.register(d);
-			if (CONFIG.menu) TeleportMenu.register(d);
-			if (CONFIG.help) Help.register(d);
+			registerCommands(d);
+			Settings.register(d);
 			Restart.register(d);
 		});
 		ServerLifecycleEvents.SERVER_STARTING.register(server -> {
@@ -136,7 +180,7 @@ public class UtilsFabric implements ModInitializer {
 		});
 		ServerLifecycleEvents.SERVER_STARTED.register(server -> {
 			Console.server = server;
-			if (CONFIG.sleepPercent >= 0) server.getGameRules().set(GameRules.PLAYERS_SLEEPING_PERCENTAGE, CONFIG.sleepPercent, server);
+			applySleep(server);
 		});
 		ServerPlayConnectionEvents.DISCONNECT.register((h, server) -> {
 			STATS.remove(h.player.getUUID());

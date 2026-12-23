@@ -12,10 +12,10 @@ import static net.minecraft.commands.Commands.literal;
 /** /help для игроков: команды с описанием. В консоли и для /help команда остаётся справка Minecraft. */
 class Help {
 	private static final String[][] COMMANDS = {
-			{"menu", "меню телепортов: игроки, точки дома, варпы"},
+			{"menu", "меню: телепорты, верстак, мусорка"},
 			{"home [название]", "на точку дома"},
 			{"sethome [название]", "сохранить точку дома"},
-			{"homes", "ваши точки дома"},
+			{"homes", "ваши точки дома: телепорт, значки, удаление"},
 			{"delhome [название]", "удалить точку дома"},
 			{"tpa <ник>", "попроситься к игроку"},
 			{"tpahere <ник>", "позвать игрока к себе"},
@@ -35,13 +35,14 @@ class Help {
 			{"setspawn", "поставить спавн здесь"},
 			{"setwarp <название>", "создать общую точку"},
 			{"delwarp <название>", "удалить общую точку"},
+			{"utils", "настройки мода"},
 			{"restart [секунд]", "перезапуск с отсчётом"},
 	};
 
 	static void register(CommandDispatcher<CommandSourceStack> d) {
 		var vanilla = d.getRoot().getChild("help").getCommand();
 		d.register(literal("help").executes(c -> {
-			if (c.getSource().getPlayer() == null) return vanilla.run(c);
+			if (c.getSource().getPlayer() == null || !Config.CONFIG.help) return vanilla.run(c);
 			MutableComponent text = Component.literal("Команды (нажмите, чтобы вставить в чат):").withStyle(ChatFormatting.GOLD);
 			for (String[] command : COMMANDS) {
 				String name = command[0].split(" ")[0];

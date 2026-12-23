@@ -15,7 +15,6 @@ import java.time.format.DateTimeFormatter;
 import java.util.*;
 
 import static net.minecraft.commands.Commands.argument;
-import static net.minecraft.commands.Commands.literal;
 import static net.minecraft.commands.arguments.StringArgument.getString;
 import static net.minecraft.commands.arguments.StringArgument.greedyString;
 import static utilsfabric.UtilsFabric.fail;
@@ -42,10 +41,10 @@ class Players {
 	}
 
 	static void register(CommandDispatcher<CommandSourceStack> d) {
-		d.register(literal("playtime").executes(c -> playtime(c.getSource(), now(c.getSource().getPlayerOrException())))
+		d.register(UtilsFabric.command("playtime", () -> Config.CONFIG.playerInfo).executes(c -> playtime(c.getSource(), now(c.getSource().getPlayerOrException())))
 				.then(argument("player", greedyString()).suggests(UtilsFabric.suggest((s, p) -> names(s)))
 						.executes(c -> playtime(c.getSource(), find(c.getSource().getServer(), getString(c, "player").trim())))));
-		d.register(literal("seen").then(argument("player", greedyString()).suggests(UtilsFabric.suggest((s, p) -> names(s))).executes(c -> {
+		d.register(UtilsFabric.command("seen", () -> Config.CONFIG.playerInfo).then(argument("player", greedyString()).suggests(UtilsFabric.suggest((s, p) -> names(s))).executes(c -> {
 			Info i = find(c.getSource().getServer(), getString(c, "player").trim());
 			if (i == null) return fail(c.getSource(), "Такого игрока ещё не было");
 			if (online(c.getSource().getServer(), i.name) != null) return ok(c.getSource(), i.name + " сейчас на сервере");

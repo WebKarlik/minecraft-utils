@@ -3,20 +3,21 @@ package utilsfabric;
 import com.google.gson.reflect.TypeToken;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
-import net.minecraft.commands.CommandPermissionLevels;
+import net.fabricmc.fabric.api.permission.v1.PermissionPredicates;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.permissions.PermissionLevel;
 
 import java.nio.file.Path;
 import java.util.TreeMap;
 
 import static net.minecraft.commands.Commands.argument;
-import static net.minecraft.commands.Commands.literal;
 import static net.minecraft.commands.arguments.StringArgument.getString;
 import static net.minecraft.commands.arguments.StringArgument.greedyString;
+import static utilsfabric.UtilsFabric.command;
 import static utilsfabric.UtilsFabric.fail;
 import static utilsfabric.UtilsFabric.ok;
 
@@ -32,18 +33,18 @@ class Warps {
 	}
 
 	static void register(CommandDispatcher<CommandSourceStack> d) {
-		d.register(literal("spawn").executes(c -> Teleports.start(c.getSource().getPlayerOrException(),
+		d.register(command("spawn", () -> Config.CONFIG.warps).executes(c -> Teleports.start(c.getSource().getPlayerOrException(),
 				() -> data.spawn != null ? data.spawn : worldSpawn(c.getSource().getServer()), "Вы на спавне")));
-		d.register(literal("warp").then(argument("name", greedyString())
+		d.register(command("warp", () -> Config.CONFIG.warps).then(argument("name", greedyString())
 				.suggests(UtilsFabric.suggest((s, p) -> data.warps.keySet())).executes(c -> {
 					String name = getString(c, "name").trim();
 					Place to = data.warps.get(name);
 					if (to == null) return fail(c.getSource(), "Нет варпа «" + name + "». Список: /warps");
 					return Teleports.start(c.getSource().getPlayerOrException(), () -> to, "Вы на варпе «" + name + "»");
 				})));
-		d.register(literal("warps").executes(c -> {
+		d.register(command("warps", () -> Config.CONFIG.warps).executes(c -> {
 			if (Config.CONFIG.menu && !data.warps.isEmpty() && c.getSource().getPlayer() != null)
-				return TeleportMenu.open(c.getSource().getPlayer(), "Варпы", TeleportMenu.warps());
+				return Window.open(c.getSource().getPlayer(), "Варпы", TeleportMenu.warps());
 			return ok(c.getSource(), data.warps.isEmpty() ? "Варпов пока нет" : "Варпы: " + String.join(", ", data.warps.keySet()));
 		}));
 
@@ -69,8 +70,8 @@ class Warps {
 	}
 
 	private static LiteralArgumentBuilder<CommandSourceStack> admin(String name) {
-		var cmd = literal(name);
-		return Config.CONFIG.anyoneCanSetWarps ? cmd : cmd.requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS));
+		return Commands.literal(name).requires(PermissionPredicates.custom(s -> Config.CONFIG.warps
+				&& (Config.CONFIG.anyoneCanSetWarps || s.permissionLevel().isEqualOrHigherThan(PermissionLevel.GAMEMASTERS)), false));
 	}
 
 	/** Спавн мира, поднятый до места, где игрок не окажется в блоке. */

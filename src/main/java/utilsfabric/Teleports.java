@@ -12,7 +12,6 @@ import net.minecraft.world.phys.Vec3;
 import java.util.*;
 import java.util.function.Supplier;
 
-import static net.minecraft.commands.Commands.literal;
 import static utilsfabric.Config.CONFIG;
 
 /** Все телепорты мода: ожидание на месте, отмена при движении или уроне, /back. */
@@ -72,7 +71,7 @@ class Teleports {
 	}
 
 	static void register(CommandDispatcher<CommandSourceStack> d) {
-		d.register(literal("back").executes(c -> {
+		d.register(UtilsFabric.command("back", () -> CONFIG.back).executes(c -> {
 			ServerPlayer p = c.getSource().getPlayerOrException();
 			Place last = LAST.get(p.getUUID());
 			if (last == null) return UtilsFabric.fail(c.getSource(), "Возвращаться некуда");
