@@ -70,6 +70,11 @@ class Players {
 		return p != null ? now(p) : players.values().stream().filter(i -> i.name.equalsIgnoreCase(name)).findFirst().orElse(null);
 	}
 
+	static String name(MinecraftServer s, UUID id) {
+		ServerPlayer p = s.getPlayerList().getPlayer(id);
+		return p != null ? p.getGameProfile().name() : players.containsKey(id) ? players.get(id).name : "неизвестно";
+	}
+
 	private static Collection<String> names(MinecraftServer s) {
 		var names = new TreeSet<>(List.of(s.getPlayerNames()));
 		players.values().forEach(i -> names.add(i.name));

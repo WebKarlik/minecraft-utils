@@ -1,10 +1,13 @@
 package utilsfabric;
 
 import com.mojang.brigadier.CommandDispatcher;
+import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -57,12 +60,58 @@ class TeleportMenu {
 
 	static List<Button> homes(ServerPlayer p) {
 		List<Button> homes = new ArrayList<>();
-		Homes.of(p).forEach((name, at) -> homes.add(new Button(place("Дом: " + name, at, "Левый клик: телепорт", "Правый клик: изменить"), (who, right, shift) -> {
+		Homes.of(p).forEach((name, at) -> homes.add(new Button(place("Дом: " + name, at, at.guests().isEmpty() ? "Видите только вы" : "Открыта: " + at.guests().size(), "Левый клик: телепорт", "Правый клик: изменить"), (who, right, shift) -> {
 			if (right) edit(who, name);
 			else command("home " + name).run(who, false, shift);
 		})));
 		homes.add(new Button(icon(Items.NAME_TAG, "Новая точка здесь", "Со своим названием: /sethome название"), command("sethome")));
+		Homes.homes.forEach((owner, theirs) -> theirs.forEach((name, at) -> {
+			if (at.guests().containsKey(p.getUUID())) homes.add(shared(p, owner, name, at));
+		}));
 		return homes;
+	}
+
+	/** Точка, которую открыл другой игрок. */
+	private static Button shared(ServerPlayer p, UUID owner, String name, Place at) {
+		String from = Players.name(p.level().getServer(), owner);
+		Window.Action teleport = (who, right, shift) -> {
+			who.closeContainer();
+			if (CONFIG.homes) Teleports.start(who, () -> Homes.shared(owner, name, who.getUUID()), "Вы телепортированы на точку «" + name + "» игрока " + from);
+		};
+		return new Button(place("Общий дом: " + name, at, "Хозяин: " + from, "Левый клик: телепорт", "Правый клик: убрать у себя"), (who, right, shift) -> {
+			if (!right) teleport.run(who, false, shift);
+			else Window.open(who, "Общий дом: " + name, Arrays.asList(
+					new Button(icon(Items.ENDER_PEARL, "Телепорт"), teleport),
+					new Button(icon(Items.BARRIER, "Убрать у себя", "Вернуть сможет только хозяин"), (w, r, s) -> {
+						Homes.share(owner, name, w.getUUID(), null);
+						openHomes(w);
+					}),
+					null, null, null, null, null, null, new Button(icon(Items.ARROW, "Назад"), (w, r, s) -> openHomes(w))));
+		});
+	}
+
+	/** Кому открыть точку: все, кто на сервере, и те, кому она уже открыта. */
+	private static List<Button> guests(ServerPlayer p, String name) {
+		MinecraftServer server = p.level().getServer();
+		Place at = Homes.of(p).get(name);
+		Map<UUID, String> all = new LinkedHashMap<>(at == null ? Map.of() : at.guests());
+		if (at != null) server.getPlayerList().getPlayers().forEach(o -> { if (o != p) all.put(o.getUUID(), o.getGameProfile().name()); });
+		List<Button> buttons = new ArrayList<>();
+		all.forEach((id, nick) -> {
+			boolean open = at.guests().containsKey(id);
+			String[] lore = {open ? "Точка открыта" : "Точка закрыта", open ? "Нажмите, чтобы закрыть" : "Нажмите, чтобы открыть"};
+			ServerPlayer online = server.getPlayerList().getPlayer(id);
+			ItemStack head = online != null ? head(online, lore) : icon(Items.PLAYER_HEAD, nick, lore);
+			head.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, open);
+			buttons.add(new Button(head, (who, right, shift) -> {
+				Homes.share(who.getUUID(), name, id, open ? null : nick);
+				ServerPlayer guest = server.getPlayerList().getPlayer(id);
+				if (!open && guest != null) guest.sendSystemMessage(Component.literal(who.getGameProfile().name() + " открыл(а) вам точку дома «" + name + "»: /homes").withStyle(ChatFormatting.GREEN));
+			}));
+		});
+		if (all.isEmpty()) buttons.add(new Button(icon(Items.PAPER, "На сервере больше никого нет"), (who, right, shift) -> {}));
+		buttons.add(new Button(icon(Items.ARROW, "Назад"), (who, right, shift) -> edit(who, name)));
+		return buttons;
 	}
 
 	static int openHomes(ServerPlayer p) {
@@ -74,7 +123,8 @@ class TeleportMenu {
 				button(Items.ENDER_PEARL, "Телепорт", "home " + name),
 				new Button(icon(Items.PAINTING, "Сменить значок"), (who, right, shift) -> chooseIcon(who, name)),
 				new Button(icon(Items.BARRIER, "Удалить"), (who, right, shift) -> confirmDelete(who, name)),
-				null, null, null, null, null,
+				new Button(icon(Items.PLAYER_HEAD, "Поделиться", "Точка появится в /homes у выбранных игроков"), (who, right, shift) -> Window.open(who, "Кому открыть «" + name + "»", () -> guests(who, name), null)),
+				null, null, null, null,
 				new Button(icon(Items.ARROW, "Назад"), (who, right, shift) -> openHomes(who))));
 	}
 
@@ -85,7 +135,7 @@ class TeleportMenu {
 	}
 
 	private static void setIcon(ServerPlayer p, String name, String icon) {
-		if (Homes.of(p).computeIfPresent(name, (n, at) -> at.withIcon(icon)) != null) Store.save(Homes.file, Homes.homes);
+		if (Homes.of(p).computeIfPresent(name, (n, at) -> at.with(icon, at.shared())) != null) Store.save(Homes.file, Homes.homes);
 		openHomes(p);
 	}
 

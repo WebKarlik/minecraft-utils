@@ -39,11 +39,12 @@ class Homes {
 			if (name.length() > MAX_NAME) return UtilsFabric.fail(src, "Название длиннее " + MAX_NAME + " символов");
 			if (!mine.containsKey(name) && mine.size() >= CONFIG.maxHomes)
 				return UtilsFabric.fail(src, "Можно не больше " + CONFIG.maxHomes + " точек, удалите лишнюю: /delhome");
-			Place old = mine.get(name), h = Place.of(p).withIcon(old == null ? null : old.icon());
+			Place old = mine.get(name), h = old == null ? Place.of(p) : Place.of(p).with(old.icon(), old.shared());
 			mine.put(name, h);
 			Store.save(file, homes);
 			Xaero.share(p, name, h);
-			return UtilsFabric.ok(src, "Точка «" + name + "» сохранена, вернуться: /home " + name);
+			return UtilsFabric.ok(src, "Точка «" + name + "» сохранена, вернуться: /home " + name
+					+ (h.guests().isEmpty() ? "" : ". Она открыта: " + String.join(", ", h.guests().values())));
 		});
 		add(d, "home", true, (src, p, mine, name) -> {
 			Place h = mine.get(name);
@@ -72,6 +73,23 @@ class Homes {
 	private static int run(CommandContext<CommandSourceStack> c, String name, boolean existing, Action action) throws CommandSyntaxException {
 		ServerPlayer p = c.getSource().getPlayerOrException();
 		return action.run(c.getSource(), p, of(p), name.isEmpty() && existing ? DEFAULT : name);
+	}
+
+	/** Точка owner, если она есть и открыта игроку guest. */
+	static Place shared(UUID owner, String name, UUID guest) {
+		Place at = homes.getOrDefault(owner, new TreeMap<>()).get(name);
+		return at != null && at.guests().containsKey(guest) ? at : null;
+	}
+
+	/** Открыть точку игроку или закрыть (guestName == null). */
+	static void share(UUID owner, String name, UUID guest, String guestName) {
+		homes.getOrDefault(owner, new TreeMap<>()).computeIfPresent(name, (n, at) -> {
+			Map<UUID, String> guests = new LinkedHashMap<>(at.guests());
+			if (guestName == null) guests.remove(guest);
+			else guests.put(guest, guestName);
+			return at.with(at.icon(), guests.isEmpty() ? null : guests);
+		});
+		Store.save(file, homes);
 	}
 
 	static TreeMap<String, Place> of(ServerPlayer p) {
