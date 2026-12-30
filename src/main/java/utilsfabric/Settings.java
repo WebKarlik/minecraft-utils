@@ -1,5 +1,6 @@
 package utilsfabric;
 
+import com.google.gson.JsonParseException;
 import com.mojang.brigadier.CommandDispatcher;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandPermissionLevels;
@@ -12,19 +13,22 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import utilsfabric.Window.Button;
 
-import java.lang.reflect.Field;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 import static net.minecraft.commands.Commands.literal;
 import static utilsfabric.Config.CONFIG;
 
-/** /utils — меню настроек мода для операторов. Изменения действуют сразу и записываются в файл. */
+/** /utils — меню настроек мода для операторов, /utils reload — перечитать файл. Изменения действуют сразу и записываются в файл. */
 class Settings {
-	/** field — поле Config; step 0 — переключатель. */
-	private record Option(String field, String name, Item icon, int step, int min, int max) {
-		Option(String field, String name, Item icon) { this(field, name, icon, 0, 0, 0); }
-	}
+	static final String TITLE = "Настройки мода";
+	/** field — поле Config; границы чисел заданы там же. */
+	private record Option(String field, String name, Item icon) {}
 
 	/** null — перейти на новую строку. */
 	private static final Option[] OPTIONS = {
@@ -46,19 +50,43 @@ class Settings {
 			new Option("protectFromEndermen", "Эндермены не берут блоки", Items.ENDER_CHEST),
 			new Option("protectFarmland", "Грядки не вытаптываются", Items.WHEAT),
 			null,
-			new Option("maxHomes", "Точек дома на игрока", Items.NAME_TAG, 1, 0, 100),
-			new Option("teleportDelaySeconds", "Ожидание перед телепортом, с", Items.FEATHER, 1, 0, 60),
-			new Option("tpaExpireSeconds", "Срок запроса /tpa, с", Items.PAPER, 10, 10, 600),
-			new Option("rtpCooldownSeconds", "Пауза между /rtp, с", Items.CLOCK, 10, 0, 86400),
-			new Option("rtpMinDistance", "/rtp: не ближе, блоков", Items.IRON_BOOTS, 500, 0, 1_000_000),
-			new Option("rtpMaxDistance", "/rtp: не дальше, блоков", Items.DIAMOND_BOOTS, 500, 500, 1_000_000),
-			new Option("afkMinutes", "AFK через, минут (0 — выключено)", Items.LEATHER_BOOTS, 1, 0, 600),
-			new Option("sleepPercent", "Должны спать, % (-1 — не менять)", Items.PHANTOM_MEMBRANE, 5, -1, 100),
+			new Option("maxHomes", "Точек дома на игрока", Items.NAME_TAG),
+			new Option("teleportDelaySeconds", "Ожидание перед телепортом, с", Items.FEATHER),
+			new Option("tpaExpireSeconds", "Срок запроса /tpa, с", Items.PAPER),
+			new Option("rtpCooldownSeconds", "Пауза между /rtp, с", Items.CLOCK),
+			new Option("rtpMinDistance", "/rtp: не ближе, блоков", Items.IRON_BOOTS),
+			new Option("rtpMaxDistance", "/rtp: не дальше, блоков", Items.DIAMOND_BOOTS),
+			new Option("afkMinutes", "AFK через, минут (0 — выключено)", Items.LEATHER_BOOTS),
+			new Option("sleepPercent", "Должны спать, % (-1 — не менять)", Items.PHANTOM_MEMBRANE),
 	};
 
 	static void register(CommandDispatcher<CommandSourceStack> d) {
 		d.register(literal("utils").requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_ADMINS))
-				.executes(c -> Window.open(c.getSource().getPlayerOrException(), "Настройки мода", Settings::buttons, null)));
+				.executes(c -> Window.open(c.getSource().getPlayerOrException(), TITLE, Settings::buttons, null))
+				.then(literal("reload").executes(c -> reload(c.getSource()))));
+	}
+
+	/** /utils reload — перечитать файл настроек. Точки, варпы и данные игроков не перечитываются. */
+	private static int reload(CommandSourceStack src) {
+		List<String> fixed = new ArrayList<>();
+		Set<String> changed;
+		try {
+			changed = Config.reload(fixed);
+		} catch (IOException | UncheckedIOException | JsonParseException e) {
+			Store.LOG.error("Настройки не перечитаны, действуют прежние", e);
+			return UtilsFabric.fail(src, "Настройки не прочитаны, действуют прежние: " + e.getMessage());
+		}
+		UtilsFabric.applyConfig(src.getServer(), changed);
+		fixed.forEach(w -> Store.LOG.warn("Настройки: {}", w));
+		String later = Stream.of(OPTIONS).filter(o -> o != null && later(o)).map(o -> o.name).collect(Collectors.joining(", "));
+		return UtilsFabric.ok(src, (changed.isEmpty() ? "Настройки перечитаны, изменений нет" : "Настройки применены: " + String.join(", ", changed))
+				+ (fixed.isEmpty() ? "" : "\nИсправлено: " + String.join("; ", fixed))
+				+ (later.isEmpty() ? "" : "\nЗаработает после перезапуска: " + later));
+	}
+
+	/** Функция включена, но при запуске была выключена и команд у неё ещё нет. */
+	private static boolean later(Option o) {
+		return UtilsFabric.SKIPPED.contains(o.field) && (CONFIG.get(o.field) instanceof Integer n ? n > 0 : (boolean) CONFIG.get(o.field));
 	}
 
 	private static List<Button> buttons() {
@@ -71,11 +99,12 @@ class Settings {
 	}
 
 	private static Button button(Option o) {
-		Object value = get(o);
-		boolean flag = o.step == 0, on = flag ? (boolean) value : true;
+		Object value = CONFIG.get(o.field);
+		Config.Limit limit = Config.limit(o.field);
+		boolean flag = limit == null, on = !flag || (boolean) value;
 		ItemStack icon = flag
-				? Window.icon(o.icon, on ? ChatFormatting.GREEN : ChatFormatting.RED, o.name, !on ? "Выключено" : UtilsFabric.SKIPPED.contains(o.field) ? "Заработает после перезапуска" : "Включено", "Нажмите, чтобы переключить")
-				: Window.icon(o.icon, ChatFormatting.AQUA, o.name + ": " + value, "Левый клик: +" + o.step + ", правый: −" + o.step, UtilsFabric.SKIPPED.contains(o.field) ? "Заработает после перезапуска" : "С Shift в 10 раз больше");
+				? Window.icon(o.icon, on ? ChatFormatting.GREEN : ChatFormatting.RED, o.name, !on ? "Выключено" : later(o) ? "Заработает после перезапуска" : "Включено", "Нажмите, чтобы переключить")
+				: Window.icon(o.icon, ChatFormatting.AQUA, o.name + ": " + value, "Левый клик: +" + limit.step() + ", правый: −" + limit.step(), later(o) ? "Заработает после перезапуска" : "С Shift в 10 раз больше");
 		if (flag) icon.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, on);
 		return new Button(icon, (p, right, shift) -> {
 			MinecraftServer server = p.level().getServer();
@@ -83,28 +112,12 @@ class Settings {
 				p.closeContainer();
 				return;
 			}
-			if (flag) set(o, !(boolean) get(o));
-			else set(o, Math.clamp((right ? (int) get(o) : Math.max((int) get(o), 0)) + (right ? -1 : 1) * o.step * (shift ? 10 : 1), o.min, o.max));
-			UtilsFabric.applyConfig(server, o.field, flag);
-			Config.save();
+			if (flag) CONFIG.change(o.field, !(boolean) CONFIG.get(o.field));
+			else {
+				int now = (int) CONFIG.get(o.field);
+				CONFIG.change(o.field, CONFIG.fit(o.field, (right ? now : Math.max(now, 0)) + (right ? -1L : 1L) * limit.step() * (shift ? 10 : 1)));
+			}
+			UtilsFabric.applyConfig(server, Set.of(o.field));
 		});
-	}
-
-	private static Field field(Option o) throws NoSuchFieldException { return Config.class.getDeclaredField(o.field); }
-
-	private static Object get(Option o) {
-		try {
-			return field(o).get(CONFIG);
-		} catch (ReflectiveOperationException e) {
-			throw new IllegalStateException(e);
-		}
-	}
-
-	private static void set(Option o, Object value) {
-		try {
-			field(o).set(CONFIG, value);
-		} catch (ReflectiveOperationException e) {
-			throw new IllegalStateException(e);
-		}
 	}
 }

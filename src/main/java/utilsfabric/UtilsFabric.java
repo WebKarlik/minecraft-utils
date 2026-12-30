@@ -2,6 +2,7 @@ package utilsfabric;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
+import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
@@ -10,6 +11,7 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.permission.v1.PermissionPredicates;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
@@ -23,6 +25,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.gamerules.GameRules;
 import net.minecraft.world.level.storage.LevelResource;
 
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
@@ -43,16 +46,19 @@ public class UtilsFabric implements ModInitializer {
 	static class Stats {
 		final Map<Integer, Long> pending = new HashMap<>();
 		final ArrayDeque<Boolean> window = new ArrayDeque<>(); // true = потерян
+		int lost;                 // сколько true в window
+		int shownMs = -1, shownLoss;
+		Component shown;          // последняя подпись, только для потока сервера
 		int nextId;
 		volatile double rtt = -1; // пишет сетевой поток, читает поток сервера
 
 		synchronized void add(boolean lost) {
 			window.addLast(lost);
-			if (window.size() > WINDOW) window.removeFirst();
+			if (lost) this.lost++;
+			if (window.size() > WINDOW && window.removeFirst()) this.lost--;
 		}
 		synchronized double loss() {
-			if (window.isEmpty()) return 0;
-			return 100.0 * window.stream().filter(b -> b).count() / window.size();
+			return window.isEmpty() ? 0 : 100.0 * lost / window.size();
 		}
 		synchronized void pong(int id) {
 			Long sent = pending.remove(id);
@@ -77,14 +83,43 @@ public class UtilsFabric implements ModInitializer {
 
 	public static boolean tabStats() { return CONFIG.tabStats; }
 
+	/** Мод дополняет имя этого игрока в Tab. */
+	public static boolean renames(ServerPlayer p) { return CONFIG.tabStats || Afk.is(p); }
+
+	public static final Component AFK = Component.literal(" AFK").withStyle(ChatFormatting.DARK_GRAY);
+
+	/** Какие имена сейчас видят игроки; только те, что дополнил мод. */
+	private static final Map<UUID, Component> NAMES = new HashMap<>();
+
+	/** Рассылает имена в Tab, которые изменились с прошлого раза, одним пакетом. */
+	static void names(MinecraftServer server) {
+		List<ServerPlayer> changed = new ArrayList<>();
+		for (ServerPlayer p : server.getPlayerList().getPlayers()) {
+			Component now = renames(p) ? p.getTabListDisplayName() : null;
+			if (!Objects.equals(now, now == null ? NAMES.remove(p.getUUID()) : NAMES.put(p.getUUID(), now))) changed.add(p);
+		}
+		if (!changed.isEmpty()) server.getPlayerList().broadcastAll(new ClientboundPlayerInfoUpdatePacket(
+				EnumSet.of(ClientboundPlayerInfoUpdatePacket.Action.UPDATE_DISPLAY_NAME), changed));
+	}
+
 	public static Component label(ServerPlayer p) {
 		Stats s = STATS.get(p.getUUID());
 		int ms = (int) Math.round(s != null && s.rtt >= 0 ? s.rtt : p.connection.latency());
-		double loss = s != null ? s.loss() : 0;
+		if (s == null) return label(ms, 0);
+		int loss = (int) Math.round(s.loss());
+		if (s.shown == null || s.shownMs != ms || s.shownLoss != loss) {
+			s.shownMs = ms;
+			s.shownLoss = loss;
+			s.shown = label(ms, loss);
+		}
+		return s.shown;
+	}
+
+	private static Component label(int ms, int loss) {
 		ChatFormatting c = ms < 80 ? ChatFormatting.GREEN : ms < 150 ? ChatFormatting.YELLOW
 				: ms < 300 ? ChatFormatting.GOLD : ChatFormatting.RED;
 		return Component.literal(" " + ms + "ms").withStyle(c)
-				.append(Component.literal(String.format(" %.0f%%", loss))
+				.append(Component.literal(" " + loss + "%")
 						.withStyle(loss > 0 ? ChatFormatting.RED : ChatFormatting.GRAY));
 	}
 
@@ -98,16 +133,34 @@ public class UtilsFabric implements ModInitializer {
 		return 0;
 	}
 
+	/** Сохранение из команды: если запись не удалась, игрок узнаёт об этом, а не об успехе. */
+	static boolean save(CommandSourceStack src, Runnable save) {
+		try {
+			save.run();
+			return true;
+		} catch (UncheckedIOException e) {
+			Store.LOG.error("Не удалось сохранить", e);
+			fail(src, "Не удалось сохранить на диск");
+			return false;
+		}
+	}
+
 	static Path worldFile(MinecraftServer server, String name) {
 		return server.getWorldPath(LevelResource.ROOT).resolve("utils-fabric-" + name + ".json");
 	}
 
-	/** Подсказки по Tab; игрок null, если команду набирают в консоли. */
+	interface Hint { Collection<String> of(MinecraftServer server, ServerPlayer p, CommandContext<?> c); }
+
 	static SuggestionProvider<CommandSourceStack> suggest(BiFunction<MinecraftServer, ServerPlayer, Collection<String>> values) {
+		return suggest((s, p, c) -> values.apply(s, p));
+	}
+
+	/** Подсказки по Tab; игрок null, если команду набирают в консоли. */
+	static SuggestionProvider<CommandSourceStack> suggest(Hint values) {
 		ServerOnlyCustomSuggestion s = (server, c, b) -> {
 			ServerPlayer p = c.getSource().entity() instanceof ServerPlayer player ? player : null;
 			String typed = b.getRemaining().toLowerCase(Locale.ROOT);
-			values.apply(server, p).stream().filter(v -> v.toLowerCase(Locale.ROOT).startsWith(typed)).forEach(b::suggest);
+			values.of(server, p, c).stream().filter(v -> v.toLowerCase(Locale.ROOT).startsWith(typed)).forEach(b::suggest);
 			return b.buildFuture();
 		};
 		return s.toBrigadier();
@@ -149,17 +202,19 @@ public class UtilsFabric implements ModInitializer {
 		else SKIPPED.add(name);
 	}
 
-	/** Применяет настройку, изменённую в /utils, без перезапуска. */
-	static void applyConfig(MinecraftServer server, String field, boolean flag) {
+	/** Применяет изменённые настройки без перезапуска. */
+	static void applyConfig(MinecraftServer server, Set<String> changed) {
 		List<ServerPlayer> players = server.getPlayerList().getPlayers();
-		if (flag || field.equals("afkMinutes")) players.forEach(server.getCommands()::sendCommands); // подсказки по Tab
-		if (field.startsWith("rtp")) Rtp.reset();
-		if (CONFIG.afkMinutes <= 0) Afk.clear();
-		if (field.equals("sleepPercent")) applySleep(server);
-		if (field.equals("tabStats") && !CONFIG.tabStats) { // вернуть обычный Tab
+		if (changed.stream().anyMatch(Set.of("rtp", "rtpMinDistance", "rtpMaxDistance")::contains)) Rtp.reset(server);
+		if (CONFIG.afkMinutes <= 0) Afk.off(server);
+		if (changed.contains("sleepPercent")) applySleep(server);
+		if (changed.contains("tabStats") && !CONFIG.tabStats) { // вернуть обычный Tab
+			STATS.clear();
 			server.getPlayerList().broadcastAll(new ClientboundTabListPacket(Component.empty(), Component.empty()));
-			server.getPlayerList().broadcastAll(new ClientboundPlayerInfoUpdatePacket(EnumSet.of(ClientboundPlayerInfoUpdatePacket.Action.UPDATE_DISPLAY_NAME), players));
 		}
+		names(server);
+		if (changed.contains("homes") && !CONFIG.homes || changed.contains("menu") && !CONFIG.menu) Window.closeAll(players);
+		if (changed.stream().anyMatch(f -> Config.limit(f) == null || f.equals("afkMinutes"))) players.forEach(server.getCommands()::sendCommands); // подсказки по Tab
 	}
 
 	private static void applySleep(MinecraftServer server) {
@@ -168,13 +223,14 @@ public class UtilsFabric implements ModInitializer {
 
 	@Override
 	public void onInitialize() {
+		Config.load(FabricLoader.getInstance().getConfigDir().resolve("utils-fabric.json"));
 		CommandRegistrationCallback.EVENT.register((d, access, env) -> {
 			registerCommands(d);
 			Settings.register(d);
 			Restart.register(d);
 		});
 		ServerLifecycleEvents.SERVER_STARTING.register(server -> {
-			Homes.load(server);
+			Homes.load(server.getWorldPath(LevelResource.ROOT));
 			Warps.load(server);
 			Players.load(server);
 		});
@@ -182,14 +238,27 @@ public class UtilsFabric implements ModInitializer {
 			Console.server = server;
 			applySleep(server);
 		});
-		ServerPlayConnectionEvents.DISCONNECT.register((h, server) -> {
-			STATS.remove(h.player.getUUID());
-			Tpa.forget(h.player.getUUID());
-			Players.left(h.player);
-			Afk.forget(h.player.getUUID());
-			Rtp.forget(h.player.getUUID());
+		// кто дождался остановки: событие выхода может прийти, когда поток сервера задачи уже не выполняет
+		ServerLifecycleEvents.SERVER_STOPPING.register(server -> Players.left(server.getPlayerList().getPlayers()));
+		ServerLifecycleEvents.SERVER_STOPPED.register(server -> { // в одиночной игре за один запуск бывает несколько серверов
+			Console.server = null;
+			STATS.clear();
+			NAMES.clear();
+			Tpa.clear();
+			Teleports.clear();
+			Rtp.clear();
+			Afk.clear();
+			Restart.clear();
 		});
-		ServerLivingEntityEvents.AFTER_DEATH.register((e, source) -> { if (e instanceof ServerPlayer p) Teleports.died(p); });
+		// новичок получил имена, которые могли измениться после последней рассылки: разослать все заново
+		ServerPlayConnectionEvents.JOIN.register((h, sender, server) -> NAMES.replaceAll((id, name) -> Component.empty()));
+		// при обрыве связи Fabric сообщает о выходе из сетевого потока, а данные мода меняет только поток сервера
+		ServerPlayConnectionEvents.DISCONNECT.register((h, server) -> server.execute(() -> left(h.player)));
+		ServerLivingEntityEvents.AFTER_DEATH.register((e, source) -> {
+			if (!(e instanceof ServerPlayer p)) return;
+			Teleports.died(p);
+			Rtp.died(p.getUUID());
+		});
 		ServerLivingEntityEvents.AFTER_DAMAGE.register((e, source, dealt, taken, blocked) -> {
 			if (e instanceof ServerPlayer p) Teleports.cancel(p, "вы получили урон");
 		});
@@ -199,6 +268,7 @@ public class UtilsFabric implements ModInitializer {
 			if (++tick % 20 != 0) return;
 			Restart.tick(server);
 			Afk.tick(server);
+			names(server);
 			if (!CONFIG.tabStats) return;
 			List<ServerPlayer> players = server.getPlayerList().getPlayers();
 			if (players.isEmpty()) return;
@@ -210,8 +280,17 @@ public class UtilsFabric implements ModInitializer {
 				p.connection.send(new ClientboundTabListPacket(Component.empty(),
 						Component.literal("Ваш пинг / потери:").withStyle(ChatFormatting.GRAY).append(label(p)).append(load)));
 			}
-			server.getPlayerList().broadcastAll(new ClientboundPlayerInfoUpdatePacket(
-					EnumSet.of(ClientboundPlayerInfoUpdatePacket.Action.UPDATE_DISPLAY_NAME), players));
 		});
+	}
+
+	private static void left(ServerPlayer p) {
+		UUID id = p.getUUID();
+		Players.left(List.of(p));
+		STATS.remove(id);
+		NAMES.remove(id);
+		Tpa.forget(id);
+		Teleports.forget(id);
+		Afk.forget(id);
+		Rtp.forget(id);
 	}
 }

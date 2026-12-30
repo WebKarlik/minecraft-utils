@@ -13,6 +13,7 @@ import net.minecraft.server.permissions.PermissionLevel;
 
 import java.nio.file.Path;
 import java.util.TreeMap;
+import java.util.function.Consumer;
 
 import static net.minecraft.commands.Commands.argument;
 import static net.minecraft.commands.arguments.StringArgument.getString;
@@ -38,9 +39,8 @@ class Warps {
 		d.register(command("warp", () -> Config.CONFIG.warps).then(argument("name", greedyString())
 				.suggests(UtilsFabric.suggest((s, p) -> data.warps.keySet())).executes(c -> {
 					String name = getString(c, "name").trim();
-					Place to = data.warps.get(name);
-					if (to == null) return fail(c.getSource(), "Нет варпа «" + name + "». Список: /warps");
-					return Teleports.start(c.getSource().getPlayerOrException(), () -> to, "Вы на варпе «" + name + "»");
+					if (data.warps.get(name) == null) return fail(c.getSource(), "Нет варпа «" + name + "». Список: /warps");
+					return Teleports.start(c.getSource().getPlayerOrException(), () -> data.warps.get(name), "Вы на варпе «" + name + "»");
 				})));
 		d.register(command("warps", () -> Config.CONFIG.warps).executes(c -> {
 			if (Config.CONFIG.menu && !data.warps.isEmpty() && c.getSource().getPlayer() != null)
@@ -49,24 +49,32 @@ class Warps {
 		}));
 
 		d.register(admin("setspawn").executes(c -> {
-			data.spawn = Place.of(c.getSource().getPlayerOrException());
-			Store.save(file, data);
-			return ok(c.getSource(), "Точка /spawn установлена");
+			Place at = Place.of(c.getSource().getPlayerOrException());
+			return change(c.getSource(), next -> next.spawn = at) ? ok(c.getSource(), "Точка /spawn установлена") : 0;
 		}));
 		d.register(admin("setwarp").then(argument("name", greedyString()).executes(c -> {
 			String name = getString(c, "name").trim();
 			if (name.isEmpty() || name.length() > Homes.MAX_NAME) return fail(c.getSource(), "Название от 1 до " + Homes.MAX_NAME + " символов");
-			data.warps.put(name, Place.of(c.getSource().getPlayerOrException()));
-			Store.save(file, data);
-			return ok(c.getSource(), "Варп «" + name + "» сохранён");
+			Place at = Place.of(c.getSource().getPlayerOrException());
+			return change(c.getSource(), next -> next.warps.put(name, at)) ? ok(c.getSource(), "Варп «" + name + "» сохранён") : 0;
 		})));
 		d.register(admin("delwarp").then(argument("name", greedyString())
 				.suggests(UtilsFabric.suggest((s, p) -> data.warps.keySet())).executes(c -> {
 					String name = getString(c, "name").trim();
-					if (data.warps.remove(name) == null) return fail(c.getSource(), "Нет варпа «" + name + "»");
-					Store.save(file, data);
-					return ok(c.getSource(), "Варп «" + name + "» удалён");
+					if (!data.warps.containsKey(name)) return fail(c.getSource(), "Нет варпа «" + name + "»");
+					return change(c.getSource(), next -> next.warps.remove(name)) ? ok(c.getSource(), "Варп «" + name + "» удалён") : 0;
 				})));
+	}
+
+	/** Сначала диск, потом память: при ошибке всё остаётся как было. */
+	private static boolean change(CommandSourceStack src, Consumer<Data> edit) {
+		Data next = new Data();
+		next.spawn = data.spawn;
+		next.warps.putAll(data.warps);
+		edit.accept(next);
+		if (!UtilsFabric.save(src, () -> Store.save(file, next))) return false;
+		data = next;
+		return true;
 	}
 
 	private static LiteralArgumentBuilder<CommandSourceStack> admin(String name) {

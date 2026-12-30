@@ -31,12 +31,13 @@ class Players {
 		players = Store.load(file, new TypeToken<HashMap<UUID, Info>>() {}, new HashMap<>());
 	}
 
-	static void left(ServerPlayer p) {
-		players.put(p.getUUID(), now(p));
+	static void left(Collection<ServerPlayer> gone) {
+		if (gone.isEmpty()) return;
+		gone.forEach(p -> players.put(p.getUUID(), now(p)));
 		try {
 			Store.save(file, players);
 		} catch (UncheckedIOException e) { // диск полон: выход игрока всё равно должен завершиться
-			System.err.println("[utils-fabric] Не сохранено время игроков: " + e);
+			Store.LOG.error("Не сохранено время игроков", e);
 		}
 	}
 

@@ -32,25 +32,34 @@ class Window extends ChestMenu {
 			MenuType.GENERIC_9x4, MenuType.GENERIC_9x5, MenuType.GENERIC_9x6);
 	private static final int PAGE = 45, BACK = 45, NEXT = 53; // если не влезло, нижний ряд — листание
 
+	private final String title;
 	private final Supplier<List<Button>> source;
 	private final BiConsumer<ServerPlayer, Item> pick; // нажатие на вещь в своём инвентаре, может быть null
 	private List<Button> buttons;
 	private int page;
 
-	private Window(int id, Inventory inventory, int rows, Supplier<List<Button>> source, BiConsumer<ServerPlayer, Item> pick) {
-		super(SIZES.get(rows - 1), id, inventory, new SimpleContainer(rows * 9), rows);
+	private Window(int id, Inventory inventory, String title, List<Button> buttons, Supplier<List<Button>> source, BiConsumer<ServerPlayer, Item> pick) {
+		super(SIZES.get(rows(buttons) - 1), id, inventory, new SimpleContainer(rows(buttons) * 9), rows(buttons));
+		this.title = title;
 		this.source = source;
 		this.pick = pick;
-		fill();
+		fill(buttons);
 	}
+
+	private static int rows(List<Button> buttons) { return Math.clamp((buttons.size() + 8) / 9, 1, 6); }
 
 	static int open(ServerPlayer p, String title, List<Button> buttons) { return open(p, title, () -> buttons, null); }
 
 	/** source вызывается заново после каждого нажатия, если окно осталось открытым. */
 	static int open(ServerPlayer p, String title, Supplier<List<Button>> source, BiConsumer<ServerPlayer, Item> pick) {
-		int rows = Math.clamp((source.get().size() + 8) / 9, 1, 6);
-		p.openMenu(new SimpleMenuProvider((id, inventory, who) -> new Window(id, inventory, rows, source, pick), Component.literal(title)));
+		List<Button> buttons = source.get();
+		p.openMenu(new SimpleMenuProvider((id, inventory, who) -> new Window(id, inventory, title, buttons, source, pick), Component.literal(title)));
 		return 1;
+	}
+
+	/** Функцию выключили: открытые окна мода, кроме настроек, больше не действуют. */
+	static void closeAll(List<ServerPlayer> players) {
+		for (ServerPlayer p : players) if (p.containerMenu instanceof Window w && !w.title.equals(Settings.TITLE)) p.closeContainer();
 	}
 
 	/** Закрыть окно и выполнить команду от имени игрока: её права, правила и паузы действуют. */
@@ -85,8 +94,9 @@ class Window extends ChestMenu {
 		return paged() && slot >= PAGE || i >= buttons.size() ? null : buttons.get(i);
 	}
 
-	private void fill() {
-		buttons = source.get();
+	private void fill(List<Button> now) {
+		buttons = now;
+		page = paged() ? Math.min(page, (buttons.size() - 1) / PAGE) : 0; // список мог стать короче
 		for (int slot = 0; slot < getContainer().getContainerSize(); slot++) {
 			Button b = at(slot);
 			getContainer().setItem(slot, b == null ? ItemStack.EMPTY : b.icon.copy());
@@ -111,9 +121,12 @@ class Window extends ChestMenu {
 			else b.action.run(p, mouse == 1, shift);
 		} catch (UncheckedIOException e) {
 			p.sendSystemMessage(text("Не удалось сохранить на диск", ChatFormatting.RED));
-			System.err.println("[utils-fabric] " + e);
+			Store.LOG.error("Не удалось сохранить", e);
 		}
-		if (p.containerMenu == this) fill();
+		if (p.containerMenu != this) return;
+		List<Button> now = source.get();
+		if (rows(now) > getRowCount()) open(p, title, source, pick); // список вырос и в это окно не помещается
+		else fill(now);
 	}
 
 	@Override public ItemStack quickMoveStack(Player who, int slot) { return ItemStack.EMPTY; }

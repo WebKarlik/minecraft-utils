@@ -5,6 +5,7 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Util;
 
@@ -23,6 +24,7 @@ public class Afk {
 			ServerPlayer p = c.getSource().getPlayerOrException();
 			MANUAL.put(p.getUUID(), Util.getMillis());
 			update(p);
+			UtilsFabric.names(c.getSource().getServer()); // пометка сразу, не дожидаясь секунды
 			return 1;
 		}));
 	}
@@ -44,7 +46,13 @@ public class Afk {
 				+ (afk ? " отошёл(ла)" : " снова здесь")).withStyle(ChatFormatting.GRAY), false);
 	}
 
-	/** Выключили в настройках. */
+	/** Выключили в настройках: отошедшие снова учитываются при пропуске ночи. */
+	static void off(MinecraftServer server) {
+		boolean any = !AFK.isEmpty();
+		clear();
+		if (any) server.getAllLevels().forEach(ServerLevel::updateSleepingPlayerList);
+	}
+
 	static void clear() {
 		AFK.clear();
 		MANUAL.clear();

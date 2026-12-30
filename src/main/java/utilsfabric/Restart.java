@@ -44,6 +44,9 @@ class Restart {
 		return 1;
 	}
 
+	/** Сервер остановлен. */
+	static void clear() { left = -1; }
+
 	/** Раз в секунду. */
 	static void tick(MinecraftServer server) {
 		if (left < 0) return;

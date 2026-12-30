@@ -41,7 +41,7 @@ class Rtp {
 			ServerPlayer p = c.getSource().getPlayerOrException();
 			UUID id = p.getUUID();
 			Long used = USED.get(id);
-			long wait = used == null ? 0 : CONFIG.rtpCooldownSeconds - (System.nanoTime() - used) / 1_000_000_000L;
+			long wait = used == null ? 0 : left(used);
 			if (wait > 0) return UtilsFabric.fail(c.getSource(), "Снова можно через " + wait + " с");
 			if (FOUND.containsKey(id)) return go(p);
 			if (SEARCHING.putIfAbsent(id, new Search()) != null) return UtilsFabric.fail(c.getSource(), "Место уже ищется");
@@ -53,11 +53,10 @@ class Rtp {
 	private static int go(ServerPlayer p) {
 		UUID id = p.getUUID();
 		Place place = FOUND.get(id);
-		return Teleports.start(p, () -> {
+		return Teleports.start(p, () -> place, "Вы в случайном месте: " + (int) Math.floor(place.x()) + " " + (int) place.y() + " " + (int) Math.floor(place.z()) + ". Вернуться: /back", () -> {
 			FOUND.remove(id);
-			USED.put(id, System.nanoTime());
-			return place;
-		}, "Вы в случайном месте: " + (int) Math.floor(place.x()) + " " + (int) place.y() + " " + (int) Math.floor(place.z()) + ". Вернуться: /back");
+			USED.put(id, System.nanoTime()); // пауза только за удачный телепорт
+		});
 	}
 
 	/** Каждый тик. Не в обработчике загрузки чанка: телепорт оттуда останавливает генерацию мира. */
@@ -90,19 +89,43 @@ class Rtp {
 		return false;
 	}
 
-	/** Настройки изменились: запас мог оказаться не на том расстоянии. */
-	static void reset() {
+	/** Изменилось расстояние или /rtp выключили: прежние места не годятся, начатые поиски идут заново. Паузы остаются. */
+	static void reset(MinecraftServer server) {
 		READY.clear();
+		FOUND.clear();
 		spare = null;
 		rest = REST_TICKS;
-		if (!CONFIG.rtp) SEARCHING.clear();
+		Teleports.cancelRtp(server, CONFIG.rtp ? "изменились настройки /rtp, повторите команду" : "/rtp выключен");
+		if (CONFIG.rtp) SEARCHING.replaceAll((id, old) -> new Search());
+		else for (UUID id : List.copyOf(SEARCHING.keySet())) {
+			SEARCHING.remove(id);
+			ServerPlayer p = server.getPlayerList().getPlayer(id);
+			if (p != null) p.sendSystemMessage(Component.literal("Поиск места отменён: /rtp выключен").withStyle(ChatFormatting.RED));
+		}
 	}
 
-	/** Вышел: поиск отменяется, иначе после быстрого возвращения игрока внезапно перенесёт. */
+	/** Погиб: поиск отменяется, иначе игрока внезапно перенесёт после возрождения. Уже найденное место остаётся для следующего /rtp. */
+	static void died(UUID id) { SEARCHING.remove(id); }
+
+	/** Вышел: пауза остаётся, чтобы её нельзя было обойти перезаходом, истёкшие удаляются. */
 	static void forget(UUID id) {
 		SEARCHING.remove(id);
 		FOUND.remove(id);
+		USED.values().removeIf(used -> left(used) <= 0);
 	}
+
+	/** Сервер остановлен. */
+	static void clear() {
+		SEARCHING.clear();
+		FOUND.clear();
+		USED.clear();
+		READY.clear();
+		spare = null;
+		rest = REST_TICKS;
+	}
+
+	/** Сколько секунд осталось до следующего /rtp. */
+	private static long left(long used) { return CONFIG.rtpCooldownSeconds - (System.nanoTime() - used) / 1_000_000_000L; }
 
 	private static void finish(MinecraftServer server, UUID id, Place place) {
 		SEARCHING.remove(id);

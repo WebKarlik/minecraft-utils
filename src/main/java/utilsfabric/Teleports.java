@@ -17,17 +17,20 @@ import static utilsfabric.Config.CONFIG;
 /** Все телепорты мода: ожидание на месте, отмена при движении или уроне, /back. */
 class Teleports {
 	private static class Waiting {
-		final Supplier<Place> to; final String done; final Vec3 from; final ServerLevel level;
+		final Supplier<Place> to; final String done; final Runnable arrived; final Vec3 from; final ServerLevel level;
 		int ticks = CONFIG.teleportDelaySeconds * 20;
-		Waiting(ServerPlayer p, Supplier<Place> to, String done) { this.to = to; this.done = done; from = p.position(); level = p.level(); }
+		Waiting(ServerPlayer p, Supplier<Place> to, String done, Runnable arrived) { this.to = to; this.done = done; this.arrived = arrived; from = p.position(); level = p.level(); }
 	}
 	private static final Map<UUID, Waiting> WAITING = new HashMap<>();
 	private static final Map<UUID, Place> LAST = new HashMap<>();
 
 	/** to вычисляется в момент телепорта; null = цели уже нет. */
-	static int start(ServerPlayer p, Supplier<Place> to, String done) {
-		if (CONFIG.teleportDelaySeconds <= 0) return finish(p, to, done) ? 1 : 0;
-		WAITING.put(p.getUUID(), new Waiting(p, to, done));
+	static int start(ServerPlayer p, Supplier<Place> to, String done) { return start(p, to, done, null); }
+
+	/** arrived выполняется после удачного телепорта; задан только у /rtp. */
+	static int start(ServerPlayer p, Supplier<Place> to, String done, Runnable arrived) {
+		if (CONFIG.teleportDelaySeconds <= 0) return finish(p, to, done, arrived) ? 1 : 0;
+		WAITING.put(p.getUUID(), new Waiting(p, to, done, arrived));
 		say(p, "Телепорт через " + CONFIG.teleportDelaySeconds + " с, не двигайтесь", ChatFormatting.YELLOW);
 		return 1;
 	}
@@ -40,7 +43,7 @@ class Teleports {
 			else if (p.level() != w.level || p.position().distanceToSqr(w.from) > 0.25) cancel(p, "вы сдвинулись");
 			else if (--w.ticks <= 0) {
 				WAITING.remove(id);
-				finish(p, w.to, w.done);
+				finish(p, w.to, w.done, w.arrived);
 			}
 		}
 	}
@@ -49,20 +52,39 @@ class Teleports {
 		if (WAITING.remove(p.getUUID()) != null) say(p, "Телепорт отменён: " + why, ChatFormatting.RED);
 	}
 
-	private static boolean finish(ServerPlayer p, Supplier<Place> to, String done) {
-		// у погибшего to не вычисляем: /rtp потратил бы место и паузу впустую
+	/** Отменяет ожидающие /rtp, остальные телепорты не трогает. */
+	static void cancelRtp(MinecraftServer server, String why) {
+		for (var e : List.copyOf(WAITING.entrySet())) {
+			if (e.getValue().arrived == null) continue;
+			ServerPlayer p = server.getPlayerList().getPlayer(e.getKey());
+			if (p != null) cancel(p, why);
+		}
+	}
+
+	private static boolean finish(ServerPlayer p, Supplier<Place> to, String done, Runnable arrived) {
 		Place place = p.isAlive() ? to.get() : null, before = Place.of(p);
 		ServerLevel level = place == null ? null : place.level(p.level().getServer());
-		if (level == null) {
+		if (level != null) {
+			p.stopRiding();
+			p.resetFallDistance();
+		}
+		if (level == null || !p.teleportTo(level, place.x(), place.y(), place.z(), Set.of(), place.yaw(), place.pitch(), true)) {
 			say(p, "Сейчас телепортировать нельзя", ChatFormatting.RED);
 			return false;
 		}
-		p.stopRiding();
-		p.resetFallDistance();
-		if (!p.teleportTo(level, place.x(), place.y(), place.z(), Set.of(), place.yaw(), place.pitch(), true)) return false;
 		LAST.put(p.getUUID(), before);
+		if (arrived != null) arrived.run();
 		say(p, done, ChatFormatting.GREEN);
 		return true;
+	}
+
+	/** Вышел: ожидание не должно дождаться его возвращения. Место для /back остаётся. */
+	static void forget(UUID id) { WAITING.remove(id); }
+
+	/** Сервер остановлен. */
+	static void clear() {
+		WAITING.clear();
+		LAST.clear();
 	}
 
 	static void died(ServerPlayer p) {

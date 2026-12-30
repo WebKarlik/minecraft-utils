@@ -1,6 +1,5 @@
 package utilsfabric.mixin;
 
-import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import org.spongepowered.asm.mixin.Mixin;
@@ -16,9 +15,10 @@ public class TabNameMixin {
 	@Inject(method = "getTabListDisplayName", at = @At("RETURN"), cancellable = true)
 	private void utilsfabric$tabName(CallbackInfoReturnable<Component> cir) {
 		ServerPlayer self = (ServerPlayer) (Object) this;
-		if (self.connection == null || !UtilsFabric.tabStats()) return;
-		Component base = cir.getReturnValue() != null ? cir.getReturnValue() : self.getDisplayName();
-		var name = Component.empty().append(base).append(UtilsFabric.label(self));
-		cir.setReturnValue(Afk.is(self) ? name.append(Component.literal(" AFK").withStyle(ChatFormatting.DARK_GRAY)) : name);
+		if (self.connection == null || !UtilsFabric.renames(self)) return;
+		var name = Component.empty().append(cir.getReturnValue() != null ? cir.getReturnValue() : self.getDisplayName());
+		if (UtilsFabric.tabStats()) name.append(UtilsFabric.label(self));
+		if (Afk.is(self)) name.append(UtilsFabric.AFK);
+		cir.setReturnValue(name);
 	}
 }
