@@ -12,6 +12,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.tags.BiomeTags;
 import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -45,6 +46,7 @@ class Rtp {
 			if (wait > 0) return UtilsFabric.fail(c.getSource(), "Снова можно через " + wait + " с");
 			if (FOUND.containsKey(id)) return go(p);
 			if (SEARCHING.putIfAbsent(id, new Search()) != null) return UtilsFabric.fail(c.getSource(), "Место уже ищется");
+			Teleports.cancel(p, "вы выбрали /rtp");
 			if (READY.isEmpty()) p.sendSystemMessage(Component.literal("Ищу место…").withStyle(ChatFormatting.YELLOW));
 			return 1;
 		}));
@@ -107,6 +109,11 @@ class Rtp {
 	/** Погиб: поиск отменяется, иначе игрока внезапно перенесёт после возрождения. Уже найденное место остаётся для следующего /rtp. */
 	static void died(UUID id) { SEARCHING.remove(id); }
 
+	/** Игрок выбрал другой телепорт. */
+	static void cancel(ServerPlayer p) {
+		if (SEARCHING.remove(p.getUUID()) != null) p.sendSystemMessage(Component.literal("Поиск места для /rtp отменён").withStyle(ChatFormatting.YELLOW));
+	}
+
 	/** Вышел: пауза остаётся, чтобы её нельзя было обойти перезаходом, истёкшие удаляются. */
 	static void forget(UUID id) {
 		SEARCHING.remove(id);
@@ -154,7 +161,10 @@ class Rtp {
 		return null;
 	}
 
-	/** Твёрдая земля под ногами и два свободных блока над ней, иначе null. */
+	/** Сквозь эти блоки можно пройти, но они ранят. */
+	private static final Set<Block> HARMFUL = Set.of(Blocks.FIRE, Blocks.SOUL_FIRE, Blocks.SWEET_BERRY_BUSH, Blocks.POWDER_SNOW, Blocks.WITHER_ROSE);
+
+	/** Твёрдая земля под ногами и два свободных безопасных блока над ней, иначе null. */
 	private static Place safe(ChunkAccess chunk, BlockPos at) {
 		BlockPos ground = at.atY(chunk.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, at.getX(), at.getZ()));
 		if (ground.getY() < at.getY() - 1) return null; // ниже уровня моря: дно провала или пещера
@@ -162,7 +172,7 @@ class Rtp {
 		if (!state.isFaceSturdy(chunk, ground, Direction.UP) || state.is(Blocks.MAGMA_BLOCK)) return null;
 		for (BlockPos body : List.of(ground.above(), ground.above(2))) {
 			var b = chunk.getBlockState(body);
-			if (!b.getFluidState().isEmpty() || !b.getCollisionShape(chunk, body).isEmpty()) return null;
+			if (HARMFUL.contains(b.getBlock()) || !b.getFluidState().isEmpty() || !b.getCollisionShape(chunk, body).isEmpty()) return null;
 		}
 		return new Place("minecraft:overworld", at.getX() + 0.5, ground.getY() + 1, at.getZ() + 0.5, 0, 0);
 	}

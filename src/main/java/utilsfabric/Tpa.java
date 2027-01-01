@@ -17,20 +17,22 @@ import static net.minecraft.commands.arguments.IntegerArgument.getInteger;
 import static net.minecraft.commands.arguments.IntegerArgument.integer;
 import static utilsfabric.Config.CONFIG;
 
-/** /tpa ник, /tpahere ник, /tpaccept [ник], /tpdeny [ник]. Без ника — последний запрос. */
+/** /tpa ник, /tpahere ник, /tpaccept [ник], /tpdeny [ник]. Без ника — последний запрос. /tpacancel — отозвать свои. */
 class Tpa {
 	/** here = позвать к себе, а не прийти самому */
 	record Request(int id, long time, boolean here) {}
 	private static int lastId;
 	/** кому -> (от кого -> запрос), новые в конце */
 	static final Map<UUID, LinkedHashMap<UUID, Request>> REQUESTS = new HashMap<>();
-	/** [кому, от кого] -> когда отклонил: минуту после отказа окно не открываем, чтобы им не донимали */
-	private static final Map<List<UUID>, Long> DENIED = new HashMap<>();
+	/** [кому, от кого] -> до какого времени новый запрос не принимается, чтобы им не донимали */
+	private static final Map<List<UUID>, Long> PAUSED = new HashMap<>();
+	private static final int DENIED_SECONDS = 60, CANCELLED_SECONDS = 10;
 
 	static void register(CommandDispatcher<CommandSourceStack> d) {
 		for (boolean here : new boolean[]{false, true})
 			d.register(UtilsFabric.command(here ? "tpahere" : "tpa", () -> CONFIG.tpa).executes(c -> menu(c.getSource(), here)).then(argument("player", player())
 					.executes(c -> request(c.getSource(), getPlayer(c, "player"), here))));
+		d.register(UtilsFabric.command("tpacancel", () -> CONFIG.tpa).executes(c -> cancel(c.getSource())));
 		for (boolean accept : new boolean[]{true, false})
 			d.register(UtilsFabric.command(accept ? "tpaccept" : "tpdeny", () -> CONFIG.tpa)
 					.executes(c -> answer(c.getSource(), null, 0, accept))
@@ -53,15 +55,15 @@ class Tpa {
 		if (from == to) return UtilsFabric.fail(src, "Нельзя отправить запрос самому себе");
 		var requests = REQUESTS.computeIfAbsent(to.getUUID(), u -> new LinkedHashMap<>());
 		requests.values().removeIf(Tpa::expired);
-		if (requests.containsKey(from.getUUID())) return UtilsFabric.fail(src, "Запрос уже отправлен, ждите ответа");
+		if (requests.containsKey(from.getUUID())) return UtilsFabric.fail(src, "Запрос уже отправлен, ждите ответа или отзовите: /tpacancel");
+		long wait = paused(to.getUUID(), from.getUUID());
+		if (wait > 0) return UtilsFabric.fail(src, "Новый запрос этому игроку можно отправить через " + wait + " с");
 		requests.put(from.getUUID(), new Request(++lastId, System.nanoTime(), here));
 		String name = from.getGameProfile().name(), key = name + " " + lastId;
 		to.sendSystemMessage(Component.literal(name + (here ? " зовёт вас к себе " : " хочет телепортироваться к вам "))
 				.append(button("[Принять]", "/tpaccept " + key, ChatFormatting.GREEN)).append(" ")
 				.append(button("[Отклонить]", "/tpdeny " + key, ChatFormatting.RED)));
-		Long denied = DENIED.get(List.of(to.getUUID(), from.getUUID()));
-		if (CONFIG.tpaWindow && free(to) && (denied == null || forgiven(denied)))
-			TeleportMenu.request(to, from, here, key);
+		if (CONFIG.tpaWindow && free(to)) TeleportMenu.request(to, from, here, key);
 		return UtilsFabric.ok(src, "Запрос отправлен игроку " + to.getGameProfile().name() + ", действует " + CONFIG.tpaExpireSeconds + " с");
 	}
 
@@ -85,8 +87,7 @@ class Tpa {
 		if (from == null) return UtilsFabric.fail(src, "Игрок уже вышел");
 		String name = to.getGameProfile().name();
 		if (!accept) {
-			DENIED.values().removeIf(Tpa::forgiven);
-			DENIED.put(List.of(to.getUUID(), id), System.nanoTime());
+			pause(to.getUUID(), id, DENIED_SECONDS);
 			from.sendSystemMessage(Component.literal(name + " отклонил(а) запрос").withStyle(ChatFormatting.RED));
 			return UtilsFabric.ok(src, "Запрос отклонён");
 		}
@@ -100,19 +101,52 @@ class Tpa {
 		}, "Вы телепортированы к " + players.getPlayer(stays).getGameProfile().name());
 	}
 
+	private static int cancel(CommandSourceStack src) throws CommandSyntaxException {
+		ServerPlayer from = src.getPlayerOrException();
+		List<UUID> asked = cancel(from.getUUID());
+		if (asked.isEmpty()) return UtilsFabric.fail(src, "Отправленных запросов нет");
+		for (UUID id : asked) {
+			ServerPlayer to = src.getServer().getPlayerList().getPlayer(id);
+			if (to != null) to.sendSystemMessage(Component.literal(from.getGameProfile().name() + " отозвал(а) запрос").withStyle(ChatFormatting.GRAY));
+		}
+		return UtilsFabric.ok(src, asked.size() == 1 ? "Запрос отозван" : "Отозвано запросов: " + asked.size());
+	}
+
+	/** Отзывает все запросы игрока, возвращает, кому они были. */
+	static List<UUID> cancel(UUID from) {
+		List<UUID> asked = new ArrayList<>();
+		REQUESTS.forEach((to, requests) -> {
+			requests.values().removeIf(Tpa::expired);
+			if (requests.remove(from) == null) return;
+			asked.add(to);
+			pause(to, from, CANCELLED_SECONDS);
+		});
+		return asked;
+	}
+
+	static void pause(UUID to, UUID from, int seconds) {
+		long now = System.nanoTime();
+		PAUSED.values().removeIf(until -> until - now <= 0);
+		PAUSED.put(List.of(to, from), now + seconds * 1_000_000_000L);
+	}
+
+	/** Сколько секунд ждать до нового запроса, 0 — можно сразу. */
+	static long paused(UUID to, UUID from) {
+		Long until = PAUSED.get(List.of(to, from));
+		return until == null ? 0 : Math.max(0, Math.ceilDiv(until - System.nanoTime(), 1_000_000_000L));
+	}
+
+	/** Вышел: пауза остаётся, чтобы её нельзя было обойти перезаходом. */
 	static void forget(UUID id) {
 		REQUESTS.remove(id);
-		DENIED.keySet().removeIf(k -> k.contains(id));
 		REQUESTS.values().forEach(r -> r.remove(id));
 	}
 
 	/** Сервер остановлен. */
 	static void clear() {
 		REQUESTS.clear();
-		DENIED.clear();
+		PAUSED.clear();
 	}
-
-	private static boolean forgiven(long denied) { return System.nanoTime() - denied > 60_000_000_000L; }
 
 	/** Окно не помешает: игрок не в другом окне, не дерётся, не летит на элитрах и не спит. */
 	private static boolean free(ServerPlayer p) {

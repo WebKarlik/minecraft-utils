@@ -31,9 +31,10 @@ class Players {
 		players = Store.load(file, new TypeToken<HashMap<UUID, Info>>() {}, new HashMap<>());
 	}
 
-	static void left(Collection<ServerPlayer> gone) {
-		if (gone.isEmpty()) return;
-		gone.forEach(p -> players.put(p.getUUID(), now(p)));
+	/** При выходе и раз в 5 минут: после падения сервера данные почти не отстают. */
+	static void remember(Collection<ServerPlayer> who) {
+		if (who.isEmpty()) return;
+		who.forEach(p -> players.put(p.getUUID(), now(p)));
 		try {
 			Store.save(file, players);
 		} catch (UncheckedIOException e) { // диск полон: выход игрока всё равно должен завершиться

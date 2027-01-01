@@ -29,6 +29,7 @@ class Teleports {
 
 	/** arrived выполняется после удачного телепорта; задан только у /rtp. */
 	static int start(ServerPlayer p, Supplier<Place> to, String done, Runnable arrived) {
+		if (arrived == null) Rtp.cancel(p); // иначе найденное место перебьёт этот телепорт
 		if (CONFIG.teleportDelaySeconds <= 0) return finish(p, to, done, arrived) ? 1 : 0;
 		WAITING.put(p.getUUID(), new Waiting(p, to, done, arrived));
 		say(p, "Телепорт через " + CONFIG.teleportDelaySeconds + " с, не двигайтесь", ChatFormatting.YELLOW);

@@ -272,4 +272,27 @@ class UtilsTest {
 		assertEquals(3, Tpa.take(A, B, 0).getValue().id());
 		assertNull(Tpa.take(A, null, 0));
 	}
+
+	@Test void cancelsOwnRequests() {
+		Config.CONFIG.tpaExpireSeconds = 60;
+		ask(B, 1, 0);
+		ask(C, 2, 0);
+		assertEquals(List.of(A), Tpa.cancel(B));
+		assertEquals(List.of(), Tpa.cancel(B));
+		assertEquals(10, Tpa.paused(A, B));
+		assertEquals(0, Tpa.paused(A, C));
+		assertEquals(C, Tpa.take(A, null, 0).getKey());
+		assertNull(Tpa.take(A, null, 0));
+		ask(C, 3, 61);
+		assertEquals(List.of(), Tpa.cancel(C)); // истёкший
+	}
+
+	@Test void pausesAfterDenial() {
+		Tpa.pause(A, B, 60);
+		Tpa.forget(B); // перезаход паузу не снимает
+		assertEquals(60, Tpa.paused(A, B));
+		assertEquals(0, Tpa.paused(B, A));
+		Tpa.pause(A, B, 0);
+		assertEquals(0, Tpa.paused(A, B));
+	}
 }

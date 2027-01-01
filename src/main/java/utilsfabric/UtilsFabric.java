@@ -239,7 +239,7 @@ public class UtilsFabric implements ModInitializer {
 			applySleep(server);
 		});
 		// кто дождался остановки: событие выхода может прийти, когда поток сервера задачи уже не выполняет
-		ServerLifecycleEvents.SERVER_STOPPING.register(server -> Players.left(server.getPlayerList().getPlayers()));
+		ServerLifecycleEvents.SERVER_STOPPING.register(server -> Players.remember(server.getPlayerList().getPlayers()));
 		ServerLifecycleEvents.SERVER_STOPPED.register(server -> { // в одиночной игре за один запуск бывает несколько серверов
 			Console.server = null;
 			STATS.clear();
@@ -267,6 +267,7 @@ public class UtilsFabric implements ModInitializer {
 			Rtp.tick(server);
 			if (++tick % 20 != 0) return;
 			Restart.tick(server);
+			if (tick % (5 * 60 * 20) == 0) Players.remember(server.getPlayerList().getPlayers());
 			Afk.tick(server);
 			names(server);
 			if (!CONFIG.tabStats) return;
@@ -285,7 +286,7 @@ public class UtilsFabric implements ModInitializer {
 
 	private static void left(ServerPlayer p) {
 		UUID id = p.getUUID();
-		Players.left(List.of(p));
+		Players.remember(List.of(p));
 		STATS.remove(id);
 		NAMES.remove(id);
 		Tpa.forget(id);
