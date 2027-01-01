@@ -1,4 +1,4 @@
-# Тег v<версия>-fabric-<версия игры> собирает мод и выпускает релиз с разделом из CHANGELOG.md
+# Тег v<версия> собирает мод для всех версий игры из gradle.properties и выпускает один релиз с разделом из CHANGELOG.md
 name: release
 on:
   push:
@@ -14,21 +14,26 @@ jobs:
         with:
           distribution: temurin
           java-version: 25
-      - run: ./gradlew build --console=plain
       - name: release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           prop() { sed -n "s/^$1=//p" gradle.properties; }
-          version=$(prop version) game=$(prop minecraft_version)
-          [ "$GITHUB_REF_NAME" = "v$version-fabric-$game" ] || { echo "Тег не совпадает с gradle.properties"; exit 1; }
+          version=$(prop version) games="" jars=()
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "Тег не совпадает с gradle.properties"; exit 1; }
           changes=$(awk -v v="## $version" '$0 == v {on = 1; next} /^## / {on = 0} on' CHANGELOG.md | sed 's/^###/##/')
           [ -n "$changes" ] || { echo "Нет раздела $version в CHANGELOG.md"; exit 1; }
+          for target in $(prop also_for) "$(prop minecraft_version):$(prop fabric_api_version)"; do
+            game=${target%%:*}
+            ./gradlew build --console=plain "-Pminecraft_version=$game" "-Pfabric_api_version=${target#*:}"
+            games="$games${games:+, }$game"
+            jars+=("build/libs/minecraft-utils-fabric-$game-$version.jar")
+          done
           cat > notes.md <<END
-          Серверный мод для **Fabric, Minecraft $game**. Игрокам ничего ставить не нужно.
+          Серверный мод для **Fabric, Minecraft $games**. Игрокам ничего ставить не нужно.
           $changes
 
           ## Установка
-          Нужны Java 25, Fabric Loader 0.20+ и Fabric API для $game. Положите jar в папку \`mods\` сервера, а старый jar мода удалите. Точки дома, варпы и настройки останутся.
+          Скачайте jar для своей версии игры: она указана в имени файла после \`fabric-\`. Нужны Java 25, Fabric Loader 0.20+ и Fabric API для той же версии. Положите jar в папку \`mods\` сервера, а старый jar мода удалите. Точки дома, варпы и настройки останутся.
           END
-          gh release create "$GITHUB_REF_NAME" "build/libs/minecraft-utils-fabric-$game-$version.jar" --title "Minecraft Utils $version — Fabric $game" --notes-file notes.md --verify-tag
+          gh release create "$GITHUB_REF_NAME" "${jars[@]}" --title "Minecraft Utils $version — Fabric $games" --notes-file notes.md --verify-tag

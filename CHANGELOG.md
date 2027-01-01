@@ -15,7 +15,7 @@
 
 ### Изменено
 
-- Сборка для Minecraft 26.4.1, обновлены Fabric API, JLine, Loom и Gradle.
+- Сборки для Minecraft 26.4 и 26.4.1 в одном релизе, обновлены Fabric API, JLine, Loom и Gradle.
 
 ## 1.5.3
 
