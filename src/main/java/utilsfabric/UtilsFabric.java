@@ -149,6 +149,13 @@ public class UtilsFabric implements ModInitializer {
 		return server.getWorldPath(LevelResource.ROOT).resolve("utils-fabric-" + name + ".json");
 	}
 
+	/** Название из names без учёта регистра; точное совпадение важнее. Нет или подходит несколько — как набрано. */
+	static String match(Collection<String> names, String typed) {
+		if (names.contains(typed)) return typed;
+		List<String> same = names.stream().filter(typed::equalsIgnoreCase).toList();
+		return same.size() == 1 ? same.getFirst() : typed;
+	}
+
 	interface Hint { Collection<String> of(MinecraftServer server, ServerPlayer p, CommandContext<?> c); }
 
 	static SuggestionProvider<CommandSourceStack> suggest(BiFunction<MinecraftServer, ServerPlayer, Collection<String>> values) {
@@ -233,6 +240,7 @@ public class UtilsFabric implements ModInitializer {
 			Homes.load(server.getWorldPath(LevelResource.ROOT));
 			Warps.load(server);
 			Players.load(server);
+			Ignore.load(worldFile(server, "ignore"));
 		});
 		ServerLifecycleEvents.SERVER_STARTED.register(server -> {
 			Console.server = server;
@@ -260,7 +268,7 @@ public class UtilsFabric implements ModInitializer {
 			Rtp.died(p.getUUID());
 		});
 		ServerLivingEntityEvents.AFTER_DAMAGE.register((e, source, dealt, taken, blocked) -> {
-			if (e instanceof ServerPlayer p) Teleports.cancel(p, "вы получили урон");
+			if (e instanceof ServerPlayer p) Teleports.damaged(p, source.getEntity());
 		});
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			Teleports.tick(server);

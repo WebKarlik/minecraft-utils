@@ -32,6 +32,7 @@ class Tpa {
 		for (boolean here : new boolean[]{false, true})
 			d.register(UtilsFabric.command(here ? "tpahere" : "tpa", () -> CONFIG.tpa).executes(c -> menu(c.getSource(), here)).then(argument("player", player())
 					.executes(c -> request(c.getSource(), getPlayer(c, "player"), here))));
+		Ignore.register(d);
 		d.register(UtilsFabric.command("tpacancel", () -> CONFIG.tpa).executes(c -> cancel(c.getSource())));
 		for (boolean accept : new boolean[]{true, false})
 			d.register(UtilsFabric.command(accept ? "tpaccept" : "tpdeny", () -> CONFIG.tpa)
@@ -53,6 +54,7 @@ class Tpa {
 	static int request(CommandSourceStack src, ServerPlayer to, boolean here) throws CommandSyntaxException {
 		ServerPlayer from = src.getPlayerOrException();
 		if (from == to) return UtilsFabric.fail(src, "Нельзя отправить запрос самому себе");
+		if (Ignore.of(to.getUUID()).containsKey(from.getUUID())) return UtilsFabric.fail(src, "Игрок не принимает от вас запросы");
 		var requests = REQUESTS.computeIfAbsent(to.getUUID(), u -> new LinkedHashMap<>());
 		requests.values().removeIf(Tpa::expired);
 		if (requests.containsKey(from.getUUID())) return UtilsFabric.fail(src, "Запрос уже отправлен, ждите ответа или отзовите: /tpacancel");

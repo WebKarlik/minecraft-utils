@@ -38,7 +38,7 @@ class Warps {
 				() -> data.spawn != null ? data.spawn : worldSpawn(c.getSource().getServer()), "Вы на спавне")));
 		d.register(command("warp", () -> Config.CONFIG.warps).then(argument("name", greedyString())
 				.suggests(UtilsFabric.suggest((s, p) -> data.warps.keySet())).executes(c -> {
-					String name = getString(c, "name").trim();
+					String name = UtilsFabric.match(data.warps.keySet(), getString(c, "name").trim());
 					if (data.warps.get(name) == null) return fail(c.getSource(), "Нет варпа «" + name + "». Список: /warps");
 					return Teleports.start(c.getSource().getPlayerOrException(), () -> data.warps.get(name), "Вы на варпе «" + name + "»");
 				})));
@@ -53,14 +53,14 @@ class Warps {
 			return change(c.getSource(), next -> next.spawn = at) ? ok(c.getSource(), "Точка /spawn установлена") : 0;
 		}));
 		d.register(admin("setwarp").then(argument("name", greedyString()).executes(c -> {
-			String name = getString(c, "name").trim();
+			String name = UtilsFabric.match(data.warps.keySet(), getString(c, "name").trim());
 			if (name.isEmpty() || name.length() > Homes.MAX_NAME) return fail(c.getSource(), "Название от 1 до " + Homes.MAX_NAME + " символов");
 			Place at = Place.of(c.getSource().getPlayerOrException());
 			return change(c.getSource(), next -> next.warps.put(name, at)) ? ok(c.getSource(), "Варп «" + name + "» сохранён") : 0;
 		})));
 		d.register(admin("delwarp").then(argument("name", greedyString())
 				.suggests(UtilsFabric.suggest((s, p) -> data.warps.keySet())).executes(c -> {
-					String name = getString(c, "name").trim();
+					String name = UtilsFabric.match(data.warps.keySet(), getString(c, "name").trim());
 					if (!data.warps.containsKey(name)) return fail(c.getSource(), "Нет варпа «" + name + "»");
 					return change(c.getSource(), next -> next.warps.remove(name)) ? ok(c.getSource(), "Варп «" + name + "» удалён") : 0;
 				})));

@@ -1,4 +1,4 @@
-# Тег v<версия> собирает мод для всех версий игры из gradle.properties и выпускает один релиз с разделом из CHANGELOG.md
+# Тег v<версия> собирает мод для всех версий игры из gradle.properties, проверяет каждый jar на настоящем сервере, затем выпускает один релиз с разделом из CHANGELOG.md
 name: release
 on:
   push:
@@ -27,6 +27,7 @@ jobs:
             game=${target%%:*}
             ./gradlew build --console=plain "-Pminecraft_version=$game" "-Pfabric_api_version=${target#*:}"
             games="$games${games:+, }$game"
+            .github/smoke.sh "build/libs/minecraft-utils-fabric-$game-$version.jar" "$game" "$(prop loader_version)" "${target#*:}"
             jars+=("build/libs/minecraft-utils-fabric-$game-$version.jar")
           done
           cat > notes.md <<END

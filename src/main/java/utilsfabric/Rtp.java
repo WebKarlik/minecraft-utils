@@ -4,7 +4,6 @@ import com.mojang.brigadier.CommandDispatcher;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -12,8 +11,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.level.TicketType;
 import net.minecraft.tags.BiomeTags;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.block.Block;
-import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.chunk.ChunkAccess;
 import net.minecraft.world.level.levelgen.Heightmap;
 
@@ -44,6 +41,7 @@ class Rtp {
 			Long used = USED.get(id);
 			long wait = used == null ? 0 : left(used);
 			if (wait > 0) return UtilsFabric.fail(c.getSource(), "Снова можно через " + wait + " с");
+			if (Teleports.fighting(p)) return 0;
 			if (FOUND.containsKey(id)) return go(p);
 			if (SEARCHING.putIfAbsent(id, new Search()) != null) return UtilsFabric.fail(c.getSource(), "Место уже ищется");
 			Teleports.cancel(p, "вы выбрали /rtp");
@@ -161,19 +159,10 @@ class Rtp {
 		return null;
 	}
 
-	/** Сквозь эти блоки можно пройти, но они ранят. */
-	private static final Set<Block> HARMFUL = Set.of(Blocks.FIRE, Blocks.SOUL_FIRE, Blocks.SWEET_BERRY_BUSH, Blocks.POWDER_SNOW, Blocks.WITHER_ROSE);
-
 	/** Твёрдая земля под ногами и два свободных безопасных блока над ней, иначе null. */
 	private static Place safe(ChunkAccess chunk, BlockPos at) {
 		BlockPos ground = at.atY(chunk.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, at.getX(), at.getZ()));
 		if (ground.getY() < at.getY() - 1) return null; // ниже уровня моря: дно провала или пещера
-		var state = chunk.getBlockState(ground);
-		if (!state.isFaceSturdy(chunk, ground, Direction.UP) || state.is(Blocks.MAGMA_BLOCK)) return null;
-		for (BlockPos body : List.of(ground.above(), ground.above(2))) {
-			var b = chunk.getBlockState(body);
-			if (HARMFUL.contains(b.getBlock()) || !b.getFluidState().isEmpty() || !b.getCollisionShape(chunk, body).isEmpty()) return null;
-		}
-		return new Place("minecraft:overworld", at.getX() + 0.5, ground.getY() + 1, at.getZ() + 0.5, 0, 0);
+		return !Safety.stand(chunk, ground) ? null : new Place("minecraft:overworld", at.getX() + 0.5, ground.getY() + 1, at.getZ() + 0.5, 0, 0);
 	}
 }

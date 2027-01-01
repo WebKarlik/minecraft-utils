@@ -21,6 +21,10 @@ class Config {
 	@Limit(step = 10, min = 10, max = 600) int tpaExpireSeconds = 60;
 	/** Сколько стоять на месте перед телепортом, 0 = сразу. */
 	@Limit(max = 60) int teleportDelaySeconds = 3;
+	/** Урон отменяет ожидающий телепорт. */
+	boolean cancelOnDamage = true;
+	/** Сколько секунд после удара нельзя телепортироваться, 0 = можно. */
+	@Limit(step = 5, max = 300) int combatSeconds = 0;
 	/** false = /setwarp, /delwarp и /setspawn только для операторов. */
 	boolean anyoneCanSetWarps = false;
 	/** Процент спящих, чтобы пропустить ночь, -1 = не менять правило игры. */

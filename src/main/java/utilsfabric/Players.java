@@ -72,6 +72,12 @@ class Players {
 		return p != null ? now(p) : players.values().stream().filter(i -> i.name.equalsIgnoreCase(name)).findFirst().orElse(null);
 	}
 
+	/** null — такого игрока ещё не было. */
+	static UUID id(MinecraftServer s, String name) {
+		ServerPlayer p = online(s, name);
+		return p != null ? p.getUUID() : players.entrySet().stream().filter(e -> e.getValue().name.equalsIgnoreCase(name)).map(Map.Entry::getKey).findFirst().orElse(null);
+	}
+
 	static String name(MinecraftServer s, UUID id) {
 		ServerPlayer p = s.getPlayerList().getPlayer(id);
 		return p != null ? p.getGameProfile().name() : players.containsKey(id) ? players.get(id).name : "неизвестно";

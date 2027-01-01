@@ -2,7 +2,7 @@ plugins {
 	id 'net.fabricmc.fabric-loom' version "${loom_version}"
 }
 
-// ядро и версия игры в имени: minecraft-utils-fabric-26.4.1-1.5.4.jar
+// ядро и версия игры в имени: minecraft-utils-fabric-26.4.1-1.5.5.jar
 base { archivesName = "minecraft-utils-fabric-${project.minecraft_version}" }
 
 dependencies {

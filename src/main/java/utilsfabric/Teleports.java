@@ -7,6 +7,8 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.*;
@@ -14,7 +16,7 @@ import java.util.function.Supplier;
 
 import static utilsfabric.Config.CONFIG;
 
-/** Все телепорты мода: ожидание на месте, отмена при движении или уроне, /back. */
+/** Все телепорты мода: ожидание на месте, отмена при движении или уроне, запрет в бою, /back. */
 class Teleports {
 	private static class Waiting {
 		final Supplier<Place> to; final String done; final Runnable arrived; final Vec3 from; final ServerLevel level;
@@ -23,12 +25,15 @@ class Teleports {
 	}
 	private static final Map<UUID, Waiting> WAITING = new HashMap<>();
 	private static final Map<UUID, Place> LAST = new HashMap<>();
+	/** Когда игрок последний раз дрался. */
+	private static final Map<UUID, Long> FOUGHT = new HashMap<>();
 
 	/** to вычисляется в момент телепорта; null = цели уже нет. */
 	static int start(ServerPlayer p, Supplier<Place> to, String done) { return start(p, to, done, null); }
 
 	/** arrived выполняется после удачного телепорта; задан только у /rtp. */
 	static int start(ServerPlayer p, Supplier<Place> to, String done, Runnable arrived) {
+		if (fighting(p)) return 0;
 		if (arrived == null) Rtp.cancel(p); // иначе найденное место перебьёт этот телепорт
 		if (CONFIG.teleportDelaySeconds <= 0) return finish(p, to, done, arrived) ? 1 : 0;
 		WAITING.put(p.getUUID(), new Waiting(p, to, done, arrived));
@@ -51,6 +56,29 @@ class Teleports {
 
 	static void cancel(ServerPlayer p, String why) {
 		if (WAITING.remove(p.getUUID()) != null) say(p, "Телепорт отменён: " + why, ChatFormatting.RED);
+	}
+
+	/** Игрок получил урон; by — кто ударил или выстрелил, null — упал, сгорел и т. п. */
+	static void damaged(ServerPlayer p, Entity by) {
+		if (CONFIG.cancelOnDamage) cancel(p, "вы получили урон");
+		if (CONFIG.combatSeconds <= 0 || by == p || !(by instanceof LivingEntity)) return;
+		fought(p);
+		if (by instanceof ServerPlayer attacker) fought(attacker);
+	}
+
+	private static void fought(ServerPlayer p) {
+		FOUGHT.put(p.getUUID(), System.nanoTime());
+		cancel(p, "вы в бою");
+	}
+
+	private static long fight(long since) { return CONFIG.combatSeconds - (System.nanoTime() - since) / 1_000_000_000L; }
+
+	/** Игрок в бою, телепорт запрещён; сообщает ему об этом. */
+	static boolean fighting(ServerPlayer p) {
+		Long since = FOUGHT.get(p.getUUID());
+		if (since == null || fight(since) <= 0) return false;
+		say(p, "Вы в бою, телепорт будет доступен через " + fight(since) + " с", ChatFormatting.RED);
+		return true;
 	}
 
 	/** Отменяет ожидающие /rtp, остальные телепорты не трогает. */
@@ -79,17 +107,22 @@ class Teleports {
 		return true;
 	}
 
-	/** Вышел: ожидание не должно дождаться его возвращения. Место для /back остаётся. */
-	static void forget(UUID id) { WAITING.remove(id); }
+	/** Вышел: ожидание не должно дождаться его возвращения. Место для /back и бой остаются. */
+	static void forget(UUID id) {
+		WAITING.remove(id);
+		FOUGHT.values().removeIf(since -> fight(since) <= 0);
+	}
 
 	/** Сервер остановлен. */
 	static void clear() {
 		WAITING.clear();
 		LAST.clear();
+		FOUGHT.clear();
 	}
 
 	static void died(ServerPlayer p) {
 		WAITING.remove(p.getUUID());
+		FOUGHT.remove(p.getUUID());
 		LAST.put(p.getUUID(), Place.of(p));
 	}
 
@@ -100,7 +133,11 @@ class Teleports {
 			if (last == null) return UtilsFabric.fail(c.getSource(), "Возвращаться некуда");
 			ServerLevel level = last.level(c.getSource().getServer());
 			if (level != null && last.y() < level.getMinY()) return UtilsFabric.fail(c.getSource(), "Вы погибли в пустоте, туда нельзя");
-			return start(p, () -> last, "Вы вернулись");
+			return start(p, () -> {
+				Place safe = level == null ? null : Safety.near(level, last);
+				if (level != null && safe != last) say(p, safe == null ? "Там опасно, а безопасного места рядом нет" : "Там опасно, вы окажетесь рядом", ChatFormatting.YELLOW);
+				return safe;
+			}, "Вы вернулись");
 		}));
 	}
 

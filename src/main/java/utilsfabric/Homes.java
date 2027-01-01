@@ -159,14 +159,14 @@ class Homes {
 
 	private static int run(CommandContext<CommandSourceStack> c, String name, boolean existing, Action action) throws CommandSyntaxException {
 		ServerPlayer p = c.getSource().getPlayerOrException();
-		return action.run(c.getSource(), p, of(p), name.isEmpty() && existing ? DEFAULT : name);
+		return action.run(c.getSource(), p, of(p), UtilsFabric.match(of(p).keySet(), name.isEmpty() && existing ? DEFAULT : name));
 	}
 
 	/** /sharehome и /unsharehome. Закрыть можно и тому, кто не на сервере. */
-	private static int share(CommandContext<CommandSourceStack> c, String name, boolean open) throws CommandSyntaxException {
+	private static int share(CommandContext<CommandSourceStack> c, String typed, boolean open) throws CommandSyntaxException {
 		CommandSourceStack src = c.getSource();
 		ServerPlayer p = src.getPlayerOrException();
-		String nick = getString(c, "player");
+		String nick = getString(c, "player"), name = UtilsFabric.match(of(p).keySet(), typed);
 		Place at = of(p).get(name);
 		if (at == null) return fail(src, "Нет точки «" + name + "». Список: /homes");
 		ServerPlayer guest = src.getServer().getPlayerList().getPlayerByName(nick);
@@ -189,10 +189,12 @@ class Homes {
 	}
 
 	/** /visithome: доступ проверяется ещё раз в момент телепорта. */
-	private static int visit(CommandContext<CommandSourceStack> c, String name) throws CommandSyntaxException {
+	private static int visit(CommandContext<CommandSourceStack> c, String typed) throws CommandSyntaxException {
 		ServerPlayer p = c.getSource().getPlayerOrException();
 		String nick = getString(c, "player");
-		Ref ref = openTo(p.getUUID()).stream().filter(r -> r.name.equals(name) && owns(c.getSource().getServer(), r, nick)).findFirst().orElse(null);
+		List<Ref> open = openTo(p.getUUID()).stream().filter(r -> owns(c.getSource().getServer(), r, nick)).toList();
+		String name = UtilsFabric.match(open.stream().map(Ref::name).toList(), typed);
+		Ref ref = open.stream().filter(r -> r.name.equals(name)).findFirst().orElse(null);
 		if (ref == null) return fail(c.getSource(), "Игрок " + nick + " не открывал вам точку «" + name + "». Список: /homes");
 		return Teleports.start(p, () -> shared(ref.owner, name, p.getUUID()), "Вы телепортированы на точку «" + name + "» игрока " + nick);
 	}

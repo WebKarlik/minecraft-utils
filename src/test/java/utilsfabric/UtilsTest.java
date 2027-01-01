@@ -295,4 +295,21 @@ class UtilsTest {
 		Tpa.pause(A, B, 0);
 		assertEquals(0, Tpa.paused(A, B));
 	}
+
+	@Test void ignoresAndRemembers() {
+		Ignore.load(file);
+		Ignore.set(A, B, "Bob");
+		Ignore.set(A, C, "Carl");
+		Ignore.set(A, B, null);
+		Ignore.load(file);
+		assertEquals(Map.of(C, "Carl"), Ignore.of(A));
+		assertEquals(Map.of(), Ignore.of(C));
+	}
+
+	@Test void matchesIgnoringCase() {
+		assertEquals("Дом", UtilsFabric.match(List.of("Дом", "база"), "дОм"));
+		assertEquals("дом", UtilsFabric.match(List.of("Дом", "дом"), "дом"));
+		assertEquals("ДОМ", UtilsFabric.match(List.of("Дом", "дом"), "ДОМ")); // непонятно, какой из двух
+		assertEquals("шахта", UtilsFabric.match(List.of("Дом"), "шахта"));
+	}
 }
